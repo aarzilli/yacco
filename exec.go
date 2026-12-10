@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/aarzilli/yacco/buf"
-	"github.com/aarzilli/yacco/clipboard"
 	"github.com/aarzilli/yacco/config"
 	"github.com/aarzilli/yacco/edit"
 	"github.com/aarzilli/yacco/lsp"
@@ -414,7 +413,7 @@ func CopyCmd(ec ExecContext, arg string, del bool) {
 			ec.br()
 		}
 	}
-	clipboard.Set(s)
+	Wnd.clipboardSet(s)
 }
 
 func DelCmd(ec ExecContext, arg string, confirmed bool) {
@@ -739,22 +738,22 @@ func PasteCmd(ec ExecContext, arg string) {
 	if (ec.buf == nil) || (ec.fr == nil) || (ec.br == nil) {
 		return
 	}
-	var cb string
-
+	f := func(cb string) {
+		ec.buf.Replace([]rune(cb), &ec.fr.Sel, true, ec.eventChan, util.EO_MOUSE)
+		if !ec.norefresh {
+			ec.br()
+		}
+	}
 	switch arg {
 	case "Indent", "indent":
 		PasteIndentCmd(ec, arg)
 		return
 	case "Primary", "primary":
-		cb = clipboard.GetPrimary()
+		Wnd.clipboardGetPrimary(f)
 	default:
-		cb = clipboard.Get()
+		Wnd.clipboardGet(f)
 	}
 
-	ec.buf.Replace([]rune(cb), &ec.fr.Sel, true, ec.eventChan, util.EO_MOUSE)
-	if !ec.norefresh {
-		ec.br()
-	}
 }
 
 func PasteIndentCmd(ec ExecContext, arg string) {
@@ -766,69 +765,71 @@ func PasteIndentCmd(ec ExecContext, arg string) {
 	if (ec.buf == nil) || (ec.fr == nil) || (ec.br == nil) {
 		return
 	}
-	cb := clipboard.Get()
 
-	if (ec.fr.Sel.S == 0) || (ec.fr.Sel.S != ec.fr.Sel.E) || (ec.ed == nil) || (ec.buf != ec.ed.bodybuf) {
-		ec.buf.Replace([]rune(cb), &ec.fr.Sel, true, ec.eventChan, util.EO_MOUSE)
-		if !ec.norefresh {
-			ec.br()
-		}
-		return
-	}
-
-	failed := false
-	tgtIndent := ""
-tgtIndentSearch:
-	for i := ec.fr.Sel.S - 1; i > 0; i-- {
-		r := ec.buf.At(i)
-		switch r {
-		case '\n':
-			tgtIndent = string(ec.buf.SelectionRunes(util.Sel{i + 1, ec.fr.Sel.S}))
-			break tgtIndentSearch
-		case ' ', '\t':
-			// continue
-		default:
-			failed = true
-			break tgtIndentSearch
-		}
-	}
-
-	if failed {
-		ec.buf.Replace([]rune(cb), &ec.fr.Sel, true, ec.eventChan, util.EO_MOUSE)
-		if !ec.norefresh {
-			ec.br()
-		}
-		return
-	}
-
-	pasteLines := strings.Split(cb, "\n")
-	srcIndent := ""
-	for i := range pasteLines[0] {
-		if (pasteLines[0][i] != ' ') && (pasteLines[0][i] != '\t') {
-			srcIndent = pasteLines[0][:i]
-			break
-		}
-	}
-
-	for i := range pasteLines {
-		if strings.HasPrefix(pasteLines[i], srcIndent) {
-			if i == 0 {
-				pasteLines[i] = pasteLines[i][len(srcIndent):]
-			} else {
-				pasteLines[i] = tgtIndent + pasteLines[i][len(srcIndent):]
+	cont := func(cb string) {
+		if (ec.fr.Sel.S == 0) || (ec.fr.Sel.S != ec.fr.Sel.E) || (ec.ed == nil) || (ec.buf != ec.ed.bodybuf) {
+			ec.buf.Replace([]rune(cb), &ec.fr.Sel, true, ec.eventChan, util.EO_MOUSE)
+			if !ec.norefresh {
+				ec.br()
 			}
-		} else if (i == len(pasteLines)-1) && (pasteLines[i] == "") {
-			pasteLines[i] = tgtIndent
-		} else {
-			pasteLines[i] = pasteLines[i]
+			return
+		}
+
+		failed := false
+		tgtIndent := ""
+	tgtIndentSearch:
+		for i := ec.fr.Sel.S - 1; i > 0; i-- {
+			r := ec.buf.At(i)
+			switch r {
+			case '\n':
+				tgtIndent = string(ec.buf.SelectionRunes(util.Sel{i + 1, ec.fr.Sel.S}))
+				break tgtIndentSearch
+			case ' ', '\t':
+				// continue
+			default:
+				failed = true
+				break tgtIndentSearch
+			}
+		}
+
+		if failed {
+			ec.buf.Replace([]rune(cb), &ec.fr.Sel, true, ec.eventChan, util.EO_MOUSE)
+			if !ec.norefresh {
+				ec.br()
+			}
+			return
+		}
+
+		pasteLines := strings.Split(cb, "\n")
+		srcIndent := ""
+		for i := range pasteLines[0] {
+			if (pasteLines[0][i] != ' ') && (pasteLines[0][i] != '\t') {
+				srcIndent = pasteLines[0][:i]
+				break
+			}
+		}
+
+		for i := range pasteLines {
+			if strings.HasPrefix(pasteLines[i], srcIndent) {
+				if i == 0 {
+					pasteLines[i] = pasteLines[i][len(srcIndent):]
+				} else {
+					pasteLines[i] = tgtIndent + pasteLines[i][len(srcIndent):]
+				}
+			} else if (i == len(pasteLines)-1) && (pasteLines[i] == "") {
+				pasteLines[i] = tgtIndent
+			} else {
+				pasteLines[i] = pasteLines[i]
+			}
+		}
+
+		ecb := strings.Join(pasteLines, "\n")
+		ec.buf.Replace([]rune(ecb), &ec.fr.Sel, true, ec.eventChan, util.EO_MOUSE)
+		if !ec.norefresh {
+			ec.br()
 		}
 	}
-
-	ecb := strings.Join(pasteLines, "\n")
-	ec.buf.Replace([]rune(ecb), &ec.fr.Sel, true, ec.eventChan, util.EO_MOUSE)
-	if !ec.norefresh {
-		ec.br()
-	}
+	Wnd.clipboardGet(cont)
 }
 
 func PutCmd(ec ExecContext, arg string) {
@@ -958,20 +959,23 @@ func SendCmd(ec ExecContext, arg string) {
 	}
 	ec.ed.confirmDel = false
 	ec.ed.confirmSave = false
-	txt := []rune{}
+	cont := func(txt []rune) {
+		ec.ed.sfr.Fr.SelColor = 0
+		ec.ed.sfr.Fr.Sel = util.Sel{ec.buf.Size(), ec.buf.Size()}
+		if (len(txt) > 0) && (txt[len(txt)-1] != '\n') {
+			txt = append(txt, rune('\n'))
+		}
+		ec.ed.bodybuf.Replace(txt, &ec.ed.sfr.Fr.Sel, true, ec.eventChan, util.EO_MOUSE)
+		if !ec.norefresh {
+			ec.ed.BufferRefresh()
+		}
+	}
 	if ec.ed.sfr.Fr.Sel.S != ec.ed.sfr.Fr.Sel.E {
-		txt = ec.ed.bodybuf.SelectionRunes(ec.ed.sfr.Fr.Sel)
+		cont(ec.ed.bodybuf.SelectionRunes(ec.ed.sfr.Fr.Sel))
 	} else {
-		txt = []rune(clipboard.Get())
-	}
-	ec.ed.sfr.Fr.SelColor = 0
-	ec.ed.sfr.Fr.Sel = util.Sel{ec.buf.Size(), ec.buf.Size()}
-	if (len(txt) > 0) && (txt[len(txt)-1] != '\n') {
-		txt = append(txt, rune('\n'))
-	}
-	ec.ed.bodybuf.Replace(txt, &ec.ed.sfr.Fr.Sel, true, ec.eventChan, util.EO_MOUSE)
-	if !ec.norefresh {
-		ec.ed.BufferRefresh()
+		Wnd.clipboardGet(func(s string) {
+			cont([]rune(s))
+		})
 	}
 }
 
@@ -1471,17 +1475,17 @@ func SaveposCmd(ec ExecContext, arg string) {
 	p := b.Path()
 	if arg == "char" {
 		if s.S == s.E {
-			clipboard.Set(fmt.Sprintf("%s:#%d", p, s.S))
+			Wnd.clipboardSet(fmt.Sprintf("%s:#%d", p, s.S))
 		} else {
-			clipboard.Set(fmt.Sprintf("%s:#%d,#%d", p, s.S, s.E))
+			Wnd.clipboardSet(fmt.Sprintf("%s:#%d,#%d", p, s.S, s.E))
 		}
 	} else {
 		_, sln, _ := b.GetLine(s.S, false)
 		if s.S == s.E {
-			clipboard.Set(fmt.Sprintf("%s:%d", p, sln))
+			Wnd.clipboardSet(fmt.Sprintf("%s:%d", p, sln))
 		} else {
 			_, eln, _ := b.GetLine(s.E, false)
-			clipboard.Set(fmt.Sprintf("%s:%d,%d", p, sln, eln))
+			Wnd.clipboardSet(fmt.Sprintf("%s:%d,%d", p, sln, eln))
 		}
 	}
 }

@@ -1,0 +1,606 @@
+//go:build gio
+
+package main
+
+import (
+	"bytes"
+	"image"
+	"io"
+	"math"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+	"unsafe"
+
+	iclipboard "github.com/aarzilli/yacco/clipboard"
+	"github.com/aarzilli/yacco/textframe"
+	"github.com/aarzilli/yacco/util"
+	"github.com/aarzilli/yacco/wlicon"
+	"github.com/aarzilli/yacco/wlwarp"
+
+	"gioui.org/app"
+	"gioui.org/io/clipboard"
+	"gioui.org/io/event"
+	"gioui.org/io/input"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/io/system"
+	"gioui.org/io/transfer"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+
+	mkey "golang.org/x/mobile/event/key"
+	"golang.org/x/mobile/event/mouse"
+	"golang.org/x/mobile/event/size"
+)
+
+/*
+#cgo LDFLAGS: -lX11
+#include <stdlib.h>
+#include <X11/Xlib.h>
+#include <X11/Xatom.h>
+
+static Atom cardinalAtom() { return XA_CARDINAL; }
+*/
+import "C"
+
+type backendWindow struct {
+	w    *app.Window
+	ops  op.Ops
+	btns pointer.Buttons
+
+	canInvalidate bool
+	lastIMESel    key.SelectionCmd
+	updateSnippet bool
+	imeSnippet    util.Sel
+	lastSnippet   string
+	sideChan      chan func(input.Source)
+	clipboardTgt  func(string)
+	moveCursor    bool
+	viewEvent     app.ViewEvent
+	focused       bool
+	focusedTime   time.Time
+	pxPerDp       float32
+	delayedIcon   image.Image
+
+	wlWarper     *wlwarp.Warper
+	wlWarperInit bool
+	wlUIScale    float32
+}
+
+type backendScreen struct{}
+
+func backendMain(realmain func(backendScreen)) {
+	go realmain(struct{}{})
+	app.Main()
+}
+
+func backendNewWindow(w *backendWindow, s backendScreen, width, height int, icon image.Image) error {
+	w.w = new(app.Window)
+	w.w.Option(app.Title("Yacco"), func(u unit.Metric, cfg *app.Config) {
+		cfg.Size = image.Point{
+			X: width,
+			Y: height,
+		}
+	})
+	w.sideChan = make(chan func(input.Source), 20)
+	w.canInvalidate = true
+	w.delayedIcon = icon
+	return nil
+}
+
+func (w *backendWindow) SetTitle(title string) {
+	w.w.Option(app.Title(title))
+}
+
+func (w *backendWindow) WarpMouse(p image.Point) {
+	switch ve := w.viewEvent.(type) {
+	case app.X11ViewEvent:
+		dpy := (*C.Display)(ve.Display)
+
+		var fw C.Window
+		var rtr C.int
+		C.XGetInputFocus(dpy, &fw, &rtr)
+		if fw != C.Window(ve.Window) {
+			return
+		}
+		screenRoot := C.XDefaultRootWindow(dpy)
+		var tx, ty C.int
+		C.XTranslateCoordinates(dpy, C.Window(ve.Window), screenRoot, C.int(p.X), C.int(p.Y),
+			&tx, &ty, &fw)
+
+		C.XWarpPointer(dpy,
+			0,          // src_w
+			screenRoot, //dst_w
+			0, 0, 0, 0,
+			tx, ty)
+
+	case app.WaylandViewEvent:
+		if !ve.Valid() {
+			return
+		}
+		if !w.wlWarperInit {
+			w.wlWarperInit = true
+			w.wlWarper = wlwarp.New(ve.Display)
+			w.wlUIScale = waylandDetectUIScale()
+		}
+		if !w.wlWarper.Available() {
+			return
+		}
+		// Gio uses an integer buffer scale on wayland, p is in buffer pixels
+		// and the warp wants surface coordinates.
+		scale := 1
+		if w.pxPerDp > 0 && w.wlUIScale > 0 {
+			scale = max(1, int(math.Round(float64(w.pxPerDp/w.wlUIScale))))
+		}
+		w.wlWarper.Warp(ve.Surface, p.X/scale, p.Y/scale)
+	}
+}
+
+// waylandDetectUIScale must match detectUIScale in gioui.org/app/os_wayland.go,
+// gio sets PxPerDp to detectUIScale() * buffer scale.
+func waylandDetectUIScale() float32 {
+	out, err := exec.Command("gsettings", "get", "org.gnome.desktop.interface", "text-scaling-factor").Output()
+	if err != nil {
+		return 1.0
+	}
+	scale, err := strconv.ParseFloat(string(bytes.TrimSpace(out)), 32)
+	if err != nil {
+		return 1.0
+	}
+	return float32(scale)
+}
+
+func (w *Window) backendBufferSize() int {
+	return 0
+}
+
+func (w *Window) setupBuffer(sz image.Point) {
+	w.bounds = image.Rect(0, 0, sz.X, sz.Y)
+	w.img = image.NewRGBA(w.bounds)
+}
+
+func (w *Window) FlushImage(rects ...image.Rectangle) {
+	if w.canInvalidate {
+		w.w.Invalidate()
+	}
+}
+
+func (w *Window) Close() {
+	w.w.Perform(system.ActionClose)
+}
+
+func (w *backendWindow) SetMoveCursor(move bool) {
+	w.moveCursor = move
+}
+
+func (w *Window) Resized(sz image.Point) {
+	w.RedrawHard()
+}
+
+func (w *backendWindow) backendRaise() {
+	w.w.Perform(system.ActionRaise)
+}
+
+const eventTag = "eventag"
+
+func backendEvents() <-chan any {
+	in := make(chan any)
+
+	go func() {
+		for {
+			switch e := Wnd.w.Event().(type) {
+			case app.DestroyEvent:
+				FsQuit()
+				return
+			case app.FrameEvent:
+				Wnd.canInvalidate = false
+				Wnd.pxPerDp = e.Metric.PxPerDp
+				if e.Size != Wnd.bounds.Max {
+					if e.Size.X <= Wnd.img.Bounds().Max.X && e.Size.Y <= Wnd.img.Bounds().Max.Y {
+						Wnd.bounds.Max.X = e.Size.X
+						Wnd.bounds.Max.Y = e.Size.Y
+					} else {
+						Wnd.bounds.Max = e.Size
+						Wnd.img = image.NewRGBA(Wnd.bounds)
+					}
+					in <- size.Event{WidthPx: e.Size.X, HeightPx: e.Size.Y}
+				}
+
+			sideChanLoop:
+				for {
+					select {
+					case fn := <-Wnd.sideChan:
+						fn(e.Source)
+					default:
+						break sideChanLoop
+					}
+				}
+
+				for {
+					e, ok := e.Source.Event(
+						pointer.Filter{
+							Target:  eventTag,
+							Kinds:   pointer.Cancel | pointer.Press | pointer.Release | pointer.Move | pointer.Drag | pointer.Enter | pointer.Leave | pointer.Scroll,
+							ScrollX: pointer.ScrollRange{Min: math.MinInt, Max: math.MaxInt},
+							ScrollY: pointer.ScrollRange{Min: math.MinInt, Max: math.MaxInt},
+						},
+						key.Filter{
+							Focus:    eventTag,
+							Name:     "",
+							Optional: key.ModCtrl | key.ModCommand | key.ModShift | key.ModAlt | key.ModSuper,
+						},
+						key.Filter{
+							Focus:    eventTag,
+							Name:     "Tab",
+							Optional: key.ModCtrl | key.ModCommand | key.ModShift | key.ModAlt | key.ModSuper,
+						},
+						key.FocusFilter{
+							Target: eventTag,
+						},
+						transfer.TargetFilter{
+							Target: eventTag,
+							Type:   "application/text",
+						},
+					)
+
+					if !ok {
+						break
+					}
+					switch e := e.(type) {
+					case pointer.Event:
+						Wnd.pointerEvent(&e, in)
+					default:
+						in <- e
+					}
+				}
+
+				wait := make(chan struct{})
+				in <- util.NewRunnable(func() {
+					close(wait)
+				})
+				<-wait
+				Wnd.canInvalidate = true
+				Wnd.backendIMEUpdateSelection(e.Source)
+				if Wnd.updateSnippet {
+					Wnd.backendIMEUpdateSnippet(e.Source)
+					Wnd.updateSnippet = false
+				}
+
+				Wnd.dodraw(e.Source, e.Size)
+				e.Frame(&Wnd.ops)
+
+			case app.ViewEvent:
+				Wnd.viewEvent = e
+				if x11ve, ok := e.(app.X11ViewEvent); ok && x11ve.Valid() {
+					iclipboard.Start()
+				}
+				if Wnd.delayedIcon != nil {
+					Wnd.setIcon(Wnd.delayedIcon)
+					Wnd.delayedIcon = nil
+				}
+			case app.ConfigEvent:
+				if Wnd.focused != e.Config.Focused {
+					Wnd.focused = e.Config.Focused
+					if Wnd.focused {
+						Wnd.focusedTime = time.Now()
+					}
+				}
+			}
+		}
+	}()
+
+	return in
+}
+
+func (w *Window) dodraw(source input.Source, size image.Point) {
+	ops := &w.ops
+	ops.Reset()
+
+	if w.moveCursor {
+		pointer.CursorCrosshair.Add(ops)
+	}
+
+	areaStack := clip.Rect(image.Rectangle{Max: size}).Push(ops)
+	source.Execute(key.FocusCmd{Tag: eventTag})
+	event.Op(ops, eventTag)
+	areaStack.Pop()
+
+	paint.NewImageOp(w.img).Add(ops)
+	stack2 := clip.Rect{image.Point{0, 0}, w.bounds.Max}.Push(ops)
+	paint.PaintOp{}.Add(ops)
+	stack2.Pop()
+}
+
+func (w *backendWindow) pointerEvent(e *pointer.Event, in chan<- any) {
+	var me mouse.Event
+	me.X = e.Position.X
+	me.Y = e.Position.Y
+
+	switch e.Kind {
+	case pointer.Release:
+		me.Direction = mouse.DirRelease
+	case pointer.Press:
+		me.Direction = mouse.DirPress
+	case pointer.Move, pointer.Drag:
+		me.Direction = mouse.DirNone
+	case pointer.Scroll:
+		me.Direction = mouse.DirStep
+	default:
+		return
+	}
+
+	me.Modifiers = gio2mobileModifiers(e.Modifiers)
+
+	btns := e.Buttons
+	if e.Kind == pointer.Release {
+		btns = w.btns
+	}
+	w.btns = e.Buttons
+
+	if btns.Contain(pointer.ButtonPrimary) {
+		me.Button = mouse.ButtonLeft
+		in <- me
+	}
+
+	if btns.Contain(pointer.ButtonTertiary) {
+		me.Button = mouse.ButtonMiddle
+		in <- me
+	}
+
+	if btns.Contain(pointer.ButtonSecondary) {
+		me.Button = mouse.ButtonRight
+		in <- me
+	}
+
+	if e.Kind == pointer.Move && e.Buttons == 0 {
+		in <- me
+	}
+
+	if int(e.Scroll.Y)/10 != 0 {
+		in <- util.WheelEvent{
+			Where: image.Point{int(e.Position.X), int(e.Position.Y)},
+			Count: int(e.Scroll.Y / 10),
+		}
+	}
+}
+
+func gio2mobileModifiers(imod key.Modifiers) mkey.Modifiers {
+	var mod mkey.Modifiers
+	if imod.Contain(key.ModCommand) {
+		mod |= mkey.ModMeta
+	}
+	if imod.Contain(key.ModCtrl) {
+		mod |= mkey.ModControl
+	}
+	if imod.Contain(key.ModAlt) {
+		mod |= mkey.ModAlt
+	}
+	if imod.Contain(key.ModSuper) {
+		mod |= mkey.ModMeta
+	}
+	if imod.Contain(key.ModShift) {
+		mod |= mkey.ModShift
+	}
+	return mod
+}
+
+func (w *Window) backendUiEventLoop(ei any) {
+	switch e := ei.(type) {
+	case key.EditEvent:
+		lp := w.TranslatePosition(w.lastWhere, true)
+		ec := lp.asExecContext(true)
+		if ec.buf != nil {
+			ec.fr.Sel.S = e.Range.Start
+			ec.fr.Sel.E = e.Range.End
+			ec.buf.Replace([]rune(e.Text), &ec.fr.Sel, false, ec.eventChan, util.EO_KBD)
+			ec.br()
+			w.updateSnippet = true
+			w.imeSnippet = ec.fr.Sel
+		}
+	case key.SelectionEvent:
+		lp := w.TranslatePosition(w.lastWhere, true)
+		ec := lp.asExecContext(true)
+		if ec.buf != nil {
+			ec.fr.Sel.S = e.Start
+			ec.fr.Sel.E = e.End
+			ec.br()
+		}
+	case key.SnippetEvent:
+		lp := w.TranslatePosition(w.lastWhere, true)
+		ec := lp.asExecContext(true)
+		if ec.fr != nil {
+			w.updateSnippet = true
+			w.imeSnippet = ec.fr.Sel
+		}
+	case key.Event:
+		if e.State == key.Release {
+			if !w.focused || time.Since(w.focusedTime) < 150*time.Millisecond {
+				return
+			}
+			lp := w.TranslatePosition(w.lastWhere, true)
+			w.Type(lp, gio2mobileKey(e))
+			ec := lp.asExecContext(true)
+			if ec.fr != nil {
+				w.updateSnippet = true
+				w.imeSnippet = ec.fr.Sel
+			}
+		}
+	case transfer.DataEvent:
+		b, err := io.ReadAll(e.Open())
+		if w.clipboardTgt != nil && err == nil {
+			w.clipboardTgt(string(b))
+			w.clipboardTgt = nil
+		}
+	}
+}
+
+func gio2mobileKey(e key.Event) mkey.Event {
+	mod := gio2mobileModifiers(e.Modifiers)
+	var r rune
+	if mod&^mkey.ModShift != 0 && len([]rune(strings.ToLower(string(e.Name)))) == 1 {
+		r = []rune(strings.ToLower(string(e.Name)))[0]
+	}
+	return mkey.Event{
+		Rune:      r,
+		Code:      runeToCode[string(e.Name)],
+		Modifiers: mod,
+		Direction: mkey.DirRelease,
+	}
+}
+
+var runeToCode = map[string]mkey.Code{}
+
+func init() {
+	for i := byte('a'); i <= 'z'; i++ {
+		c := mkey.Code((i - 'a') + 4)
+		runeToCode[string([]byte{i})] = c
+		runeToCode[string([]byte{i - 0x20})] = c
+	}
+
+	runeToCode["\t"] = mkey.CodeTab
+	runeToCode[" "] = mkey.CodeSpacebar
+	runeToCode["-"] = mkey.CodeHyphenMinus
+	runeToCode["="] = mkey.CodeEqualSign
+	runeToCode["["] = mkey.CodeLeftSquareBracket
+	runeToCode["]"] = mkey.CodeRightSquareBracket
+	runeToCode["\\"] = mkey.CodeBackslash
+	runeToCode[";"] = mkey.CodeSemicolon
+	runeToCode["\""] = mkey.CodeApostrophe
+	runeToCode["`"] = mkey.CodeGraveAccent
+	runeToCode[","] = mkey.CodeComma
+	runeToCode["."] = mkey.CodeFullStop
+	runeToCode["/"] = mkey.CodeSlash
+
+	runeToCode[string(key.NameLeftArrow)] = mkey.CodeLeftArrow
+	runeToCode[string(key.NameRightArrow)] = mkey.CodeRightArrow
+	runeToCode[string(key.NameUpArrow)] = mkey.CodeUpArrow
+	runeToCode[string(key.NameDownArrow)] = mkey.CodeDownArrow
+	runeToCode[string(key.NameReturn)] = mkey.CodeReturnEnter
+	runeToCode[string(key.NameEnter)] = mkey.CodeReturnEnter
+	runeToCode[string(key.NameEscape)] = mkey.CodeEscape
+	runeToCode[string(key.NameHome)] = mkey.CodeHome
+	runeToCode[string(key.NameEnd)] = mkey.CodeEnd
+	runeToCode[string(key.NameDeleteBackward)] = mkey.CodeDeleteBackspace
+	runeToCode[string(key.NameDeleteForward)] = mkey.CodeDeleteForward
+	runeToCode[string(key.NamePageUp)] = mkey.CodePageUp
+	runeToCode[string(key.NamePageDown)] = mkey.CodePageDown
+	runeToCode[string(key.NameTab)] = mkey.CodeTab
+
+	runeToCode["F1"] = mkey.CodeF1
+	runeToCode["F2"] = mkey.CodeF2
+	runeToCode["F3"] = mkey.CodeF3
+	runeToCode["F4"] = mkey.CodeF4
+	runeToCode["F5"] = mkey.CodeF5
+	runeToCode["F6"] = mkey.CodeF6
+	runeToCode["F7"] = mkey.CodeF7
+	runeToCode["F8"] = mkey.CodeF8
+	runeToCode["F9"] = mkey.CodeF9
+	runeToCode["F10"] = mkey.CodeF10
+	runeToCode["F11"] = mkey.CodeF11
+	runeToCode["F12"] = mkey.CodeF12
+}
+
+func (w *Window) backendIMEUpdateSelection(source input.Source) {
+	lp := w.TranslatePosition(w.lastWhere, true)
+	var fr *textframe.Frame
+	if lp.tagfr != nil {
+		fr = lp.tagfr
+	} else if lp.sfr != nil {
+		fr = &lp.sfr.Fr
+	}
+	var imeSel key.SelectionCmd
+	imeSel.Tag = eventTag
+	if fr != nil {
+		r := fr.TickRect()
+		imeSel.Range.Start = fr.Sel.S
+		imeSel.Range.End = fr.Sel.E
+		fm := fr.Font.Metrics()
+		imeSel.Pos.X = float32(r.Max.X)
+		imeSel.Pos.Y = float32(r.Max.Y)
+		imeSel.Caret.Ascent = float32(fm.Ascent.Floor())
+		imeSel.Caret.Descent = float32(fm.Descent.Floor())
+		imeSel.CompositionBounds = fr.R
+	}
+	if w.lastIMESel != imeSel {
+		source.Execute(imeSel)
+		w.lastIMESel = imeSel
+	}
+}
+
+func (w *Window) backendIMEUpdateSnippet(source input.Source) {
+	lp := w.TranslatePosition(w.lastWhere, true)
+	ec := lp.asExecContext(true)
+	if ec.buf != nil {
+		text := string(ec.buf.SelectionRunes(w.imeSnippet))
+		snip := key.Snippet{key.Range{w.imeSnippet.S, w.imeSnippet.E}, text}
+		source.Execute(key.SnippetCmd{eventTag, snip})
+	}
+}
+
+func (w *Window) clipboardSet(text string) {
+	w.sideChan <- func(source input.Source) {
+		source.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(text))})
+	}
+	w.w.Invalidate()
+}
+
+func (w *Window) clipboardGetPrimary(f func(string)) {
+	f(iclipboard.GetPrimary())
+}
+
+func (w *Window) clipboardGet(f func(string)) {
+	w.clipboardTgt = f
+	w.sideChan <- func(source input.Source) {
+		source.Execute(clipboard.ReadCmd{eventTag})
+	}
+	w.w.Invalidate()
+}
+
+func backendMemdebug(sub *memdebugsup) {
+}
+
+func (w *backendWindow) setIcon(icon image.Image) {
+	if w.viewEvent == nil {
+		return
+	}
+
+	switch ve := w.viewEvent.(type) {
+	case app.X11ViewEvent:
+		x11SetIcon(ve.Display, ve.Window, icon)
+	case app.WaylandViewEvent:
+		wlicon.SetIcon(ve.Display, ve.Surface, ve.Toplevel, icon)
+	}
+}
+
+func x11SetIcon(dpy unsafe.Pointer, w uintptr, icon image.Image) {
+	bounds := icon.Bounds()
+	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
+		return
+	}
+
+	data := make([]C.long, 0, 2+bounds.Dx()*bounds.Dy())
+	data = append(data, C.long(bounds.Dx()), C.long(bounds.Dy()))
+
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r, g, b, a := icon.At(x, y).RGBA()
+			data = append(data, C.long(a/256)<<24|C.long(r/256)<<16|C.long(g/256)<<8|C.long(b/256))
+		}
+	}
+
+	name := C.CString("_NET_WM_ICON")
+	defer C.free(unsafe.Pointer(name))
+
+	d := (*C.Display)(dpy)
+	prop := C.XInternAtom(d, name, C.False)
+	if prop == C.None {
+		return
+	}
+
+	C.XChangeProperty(d, C.Window(w), prop, C.cardinalAtom(), 32, C.PropModeReplace, (*C.uchar)(unsafe.Pointer(&data[0])), C.int(len(data)))
+	C.XFlush(d)
+}

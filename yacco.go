@@ -12,14 +12,9 @@ import (
 	"strings"
 
 	"github.com/aarzilli/yacco/buf"
-	"github.com/aarzilli/yacco/clipboard"
 	"github.com/aarzilli/yacco/config"
 	"github.com/aarzilli/yacco/edit"
-	"github.com/aarzilli/yacco/ibus"
 	"github.com/aarzilli/yacco/util"
-
-	"golang.org/x/exp/shiny/driver"
-	"golang.org/x/exp/shiny/screen"
 
 	"net/http"
 )
@@ -82,7 +77,7 @@ func setTheme(t string) {
 	}
 }
 
-func realmain(s screen.Screen) {
+func realmain(s backendScreen) {
 	setTheme(*themeFlag)
 
 	width := config.StartupWidth
@@ -187,8 +182,6 @@ func main() {
 	config.LoadTemplates()
 	LoadInit()
 	KeysInit()
-	clipboard.Start()
-	ibus.Start()
 
 	if *cpuprofileFlag != "" {
 		f, err := os.Create(*cpuprofileFlag)
@@ -220,7 +213,7 @@ func main() {
 
 	FsInit()
 
-	driver.Main(realmain)
+	backendMain(realmain)
 }
 
 func removeBuffer(b *buf.Buffer) {

@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/aarzilli/yacco/buf"
@@ -26,18 +25,13 @@ import (
 	"github.com/aarzilli/yacco/util"
 
 	"github.com/fsnotify/fsnotify"
-	"golang.org/x/exp/shiny/screen"
 	"golang.org/x/mobile/event/key"
-	"golang.org/x/mobile/event/lifecycle"
 	"golang.org/x/mobile/event/mouse"
-	"golang.org/x/mobile/event/paint"
 	"golang.org/x/mobile/event/size"
 )
 
 type Window struct {
-	screen      screen.Screen
-	wnd         screen.Window
-	wndb        screen.Buffer
+	backendWindow
 	img         *image.RGBA
 	bounds      image.Rectangle
 	cols        *Cols
@@ -47,10 +41,6 @@ type Window struct {
 	Prop        map[string]string
 	lastWhere   image.Point
 	fileWatcher *fsnotify.Watcher
-
-	invalidRects    []image.Rectangle
-	uploadMutex     sync.Mutex
-	uploaderRunning bool
 }
 
 type LogicalPos struct {
@@ -114,20 +104,13 @@ func (as *activeSelStruct) Reset() {
 	as.txt = ""
 }
 
-func (w *Window) Close() {
-	if w.wndb != nil {
-		w.wndb.Release()
-	}
-	w.wnd.Release()
-}
-
 func must(err error) {
 	if err != nil {
 		panic(err)
 	}
 }
 
-func (w *Window) Init(s screen.Screen, width, height int) (err error) {
+func (w *Window) Init(s backendScreen, width, height int) (err error) {
 	w.fileWatcher, err = fsnotify.NewWatcher()
 	if err != nil {
 		panic(fmt.Sprintf("fsnotify.NewWatcher: %v", err))
@@ -139,9 +122,11 @@ func (w *Window) Init(s screen.Screen, width, height int) (err error) {
 	w.Prop["lookexact"] = "no"
 	w.Words = []string{}
 	icon, err := png.Decode(bytes.NewReader(iconPngBytes))
+	if err != nil {
+		return err
+	}
 
-	w.screen = s
-	w.wnd, err = s.NewWindow(&screen.NewWindowOptions{Width: width, Height: height, Class: "Yacco", Icon: icon})
+	err = backendNewWindow(&w.backendWindow, s, width, height, icon)
 	if err != nil {
 		return err
 	}
@@ -183,94 +168,6 @@ func (w *Window) Init(s screen.Screen, width, height int) (err error) {
 	return nil
 }
 
-func (w *Window) WarpMouse(p image.Point) {
-	w.wnd.WarpMouse(p)
-}
-
-func (w *Window) SetTitle(title string) {
-	w.wnd.SetTitle(title)
-}
-
-func (w *Window) FlushImage(rects ...image.Rectangle) {
-	if len(rects) == 0 {
-		rects = append(rects, w.bounds)
-	}
-
-	w.invalidRects = append(w.invalidRects, rects...)
-
-	if w.uploaderIsRunning() {
-		return
-	}
-
-	rects = make([]image.Rectangle, 0, len(w.invalidRects))
-	for i := range w.invalidRects {
-		w.invalidRects[i] = w.bounds.Intersect(w.invalidRects[i])
-		if w.invalidRects[i].Dx() <= 0 || w.invalidRects[i].Dy() <= 0 {
-			continue
-		}
-		add := true
-		for j := range rects {
-			if w.invalidRects[i].In(rects[j]) {
-				add = false
-				break
-			}
-		}
-		if add {
-			rects = append(rects, w.invalidRects[i])
-		}
-	}
-	w.invalidRects = w.invalidRects[:0]
-	if len(rects) == 0 {
-		return
-	}
-	drawTooltip, drawCompl := false, false
-	for _, rect := range rects {
-		if !rect.Intersect(Tooltip.R).Empty() {
-			drawTooltip = Tooltip.Visible
-		}
-		if !rect.Intersect(Compl.R).Empty() {
-			drawCompl = Compl.Visible
-		}
-		draw.Draw(w.wndb.RGBA(), rect, w.img, rect.Min, draw.Src)
-	}
-	if drawTooltip {
-		draw.Draw(w.wndb.RGBA(), Tooltip.R, Tooltip.B, image.ZP, draw.Src)
-	}
-	if drawCompl {
-		draw.Draw(w.wndb.RGBA(), Compl.R, Compl.B, image.ZP, draw.Src)
-	}
-	w.uploaderRunning = true
-	go w.upload(rects)
-}
-
-func (w *Window) upload(rects []image.Rectangle) {
-	defer func() {
-		w.uploadMutex.Lock()
-		w.uploaderRunning = false
-		w.uploadMutex.Unlock()
-		// runs a check for outstanding redraw requests that were queued while we were uploading
-		select {
-		case sideChan <- func() { w.FlushImage(image.Rect(0, 0, 0, 0)) }:
-		default:
-		}
-	}()
-	/*
-		for _, rect := range rects {
-			rect := w.bounds.Intersect(rect)
-			if rect.Dx() > 0 && rect.Dy() > 0 {
-				w.wnd.Upload(rect.Min, w.wndb, rect)
-			}
-		}*/
-	w.wnd.Upload(w.bounds.Min, w.wndb, w.bounds)
-	w.wnd.Publish()
-}
-
-func (w *Window) uploaderIsRunning() bool {
-	w.uploadMutex.Lock()
-	defer w.uploadMutex.Unlock()
-	return w.uploaderRunning
-}
-
 func (w *Window) calcRects() {
 	r := w.bounds
 
@@ -297,37 +194,6 @@ func (w *Window) padDraw() {
 	draw.Draw(w.img, w.bounds.Intersect(pad), &config.TheColorScheme.TagPlain[0], w.bounds.Intersect(pad).Min, draw.Src)
 }
 
-func (w *Window) Resized(sz image.Point) {
-	if sz.X == w.bounds.Dx() && sz.Y == w.bounds.Dy() {
-		return
-	}
-	if sz.X <= w.wndb.Bounds().Dx() && sz.Y <= w.wndb.Bounds().Dy() {
-		w.bounds = w.wndb.Bounds()
-		w.bounds.Max.Y = w.bounds.Min.Y + sz.Y
-		w.bounds.Max.X = w.bounds.Min.X + sz.X
-		w.invalidRects = w.invalidRects[:0]
-		w.RedrawHard()
-		return
-	}
-	for w.uploaderIsRunning() {
-		time.Sleep(20 * time.Millisecond)
-	}
-	w.invalidRects = w.invalidRects[:0]
-	if w.wndb != nil {
-		w.wndb.Release()
-	}
-	w.setupBuffer(sz)
-	w.RedrawHard()
-}
-
-func (w *Window) setupBuffer(sz image.Point) {
-	var err error
-	w.wndb, err = w.screen.NewBuffer(sz)
-	util.Must(err, "Buffer allocation failed")
-	w.img = image.NewRGBA(w.wndb.Bounds())
-	w.bounds = w.wndb.Bounds()
-}
-
 func (w *Window) RedrawHard() {
 	w.calcRects()
 
@@ -340,14 +206,19 @@ func (w *Window) RedrawHard() {
 }
 
 func (w *Window) EventLoop() {
-	wndEvents_ := FilterEvents(Wnd.wnd, config.AltingList, config.KeyConversion)
+	wndEvents_ := FilterEvents(backendEvents(), config.AltingList, config.KeyConversion)
 	wndEvents := make(chan util.EventOrRunnable)
 
 	go func() {
 		for {
 			select {
 			case uie := <-wndEvents_:
-				wndEvents <- util.NewEvent(uie)
+				switch uie := uie.(type) {
+				case util.EventOrRunnable:
+					wndEvents <- uie
+				default:
+					wndEvents <- util.NewEvent(uie)
+				}
 			case se := <-sideChan:
 				wndEvents <- util.NewRunnable(se)
 			case ie := <-ibus.Events:
@@ -380,23 +251,8 @@ func (w *Window) EventLoop() {
 
 func (w *Window) UiEventLoop(ei *util.EventOrRunnable, events <-chan util.EventOrRunnable) {
 	switch e := ei.EventOrRun().(type) {
-	case paint.Event:
-		w.FlushImage()
-
-	case lifecycle.Event:
-		if e.From == lifecycle.StageFocused {
-			ibus.Focused(false)
-		}
-		if e.To == lifecycle.StageFocused {
-			ibus.Focused(true)
-		}
-		if e.To == lifecycle.StageDead {
-			for w.uploaderIsRunning() {
-				time.Sleep(20 * time.Millisecond)
-			}
-			w.Close()
-			FsQuit()
-		}
+	default:
+		w.backendUiEventLoop(e)
 
 	case size.Event:
 		HideCompl(true)
@@ -500,42 +356,6 @@ func (w *Window) UiEventLoop(ei *util.EventOrRunnable, events <-chan util.EventO
 			lp.ed.TagRefresh()
 		}
 
-	case key.Event:
-		switch e.Direction {
-		case key.DirPress, key.DirNone:
-			lp := w.TranslatePosition(w.lastWhere, true)
-			if !ibus.ProcessKey(e, w.cursorPositionForIbus, &lp) {
-				w.Type(lp, e)
-			}
-		}
-
-	case ibus.Event:
-		if e.Payload != nil {
-			lp := e.Payload.(*LogicalPos)
-			ec := lp.asExecContext(true)
-			if ec.buf != nil {
-				ech := ec.eventChan
-				if e.Select {
-					ech = nil
-				}
-				dochange := true
-				if e.OldText != "" {
-					if e.OldText != string(ec.buf.SelectionRunes(ec.fr.Sel)) {
-						dochange = false
-					}
-				}
-				if dochange {
-					r := []rune(e.Text)
-					ec.buf.Replace(r, &ec.fr.Sel, !e.Select, ech, util.EO_KBD)
-					if e.Select {
-						ec.fr.Sel.S -= len(r)
-						ibus.SetCursorLocation(w.cursorPositionForIbus())
-					}
-					ec.br()
-				}
-			}
-		}
-
 	case fsnotify.Event:
 		if e.Op&fsnotify.Write != 0 {
 			w.fsnotifyReloadMaybe(e.Name)
@@ -571,22 +391,6 @@ func (w *Window) fsnotifyReloadMaybe(path string) {
 			}
 		}
 	}
-}
-
-func (w *Window) cursorPositionForIbus() image.Rectangle {
-	lp := w.TranslatePosition(w.lastWhere, true)
-	var r image.Rectangle
-	if lp.tagfr != nil {
-		r = lp.tagfr.TickRect()
-	} else if lp.sfr != nil {
-		r = lp.sfr.Fr.TickRect()
-	}
-	x, y := w.wnd.AbsolutePosition()
-	r.Min.X += x
-	r.Min.Y += y
-	r.Max.X += x
-	r.Max.Y += y
-	return r
 }
 
 func TagHeight(tagfr *textframe.Frame) int {
@@ -733,7 +537,7 @@ func dist(a, b image.Point) float32 {
 }
 
 func (w *Window) EditorMove(col *Col, ed *Editor, e util.MouseDownEvent, events <-chan util.EventOrRunnable) {
-	w.wnd.SetCursor(screen.FleurCursor)
+	w.SetMoveCursor(true)
 
 	startPos := e.Where
 	endPos := startPos
@@ -752,7 +556,7 @@ loop:
 			break loop
 
 		case mouse.DirPress:
-			w.wnd.SetCursor(screen.NormalCursor)
+			w.SetMoveCursor(false)
 			return // cancelled
 
 		case mouse.DirNone:
@@ -832,7 +636,7 @@ loop:
 		}
 	}
 
-	w.wnd.SetCursor(screen.NormalCursor)
+	w.SetMoveCursor(false)
 
 	if dist(startPos, endPos) < 10 {
 		d := endPos.Sub(ed.r.Min)
@@ -918,7 +722,7 @@ func (w *Window) GrowEditor(col *Col, ed *Editor, d *image.Point) {
 }
 
 func (w *Window) ColResize(col *Col, e util.MouseDownEvent, events <-chan util.EventOrRunnable) {
-	w.wnd.SetCursor(screen.FleurCursor)
+	w.SetMoveCursor(true)
 
 	startPos := e.Where
 	endPos := startPos
@@ -936,7 +740,7 @@ loop:
 			break loop
 
 		case mouse.DirPress:
-			w.wnd.SetCursor(screen.NormalCursor)
+			w.SetMoveCursor(false)
 			return // cancelled
 
 		case mouse.DirNone:
@@ -973,7 +777,7 @@ loop:
 		}
 	}
 
-	w.wnd.SetCursor(screen.NormalCursor)
+	w.SetMoveCursor(false)
 }
 
 func (lp *LogicalPos) asExecContext(chord bool) ExecContext {
@@ -1691,6 +1495,6 @@ func defaultLookForLsp(tolook string) {
 	ec.br = Wnd.BufferRefresh
 	Load(ec, 0, false, []rune(tolook))
 	if strings.HasPrefix(tolook, "/") {
-		Wnd.wnd.Raise()
+		Wnd.backendRaise()
 	}
 }

@@ -9,14 +9,12 @@ import (
 	"github.com/aarzilli/yacco/ibus"
 	"github.com/aarzilli/yacco/util"
 
-	"golang.org/x/exp/shiny/screen"
 	"golang.org/x/mobile/event/key"
-	"golang.org/x/mobile/event/lifecycle"
 	"golang.org/x/mobile/event/mouse"
 	"golang.org/x/mobile/event/size"
 )
 
-func FilterEvents(queue screen.EventDeque, altingList []util.AltingEntry, keyConversion map[string]key.Event) chan interface{} {
+func FilterEvents(in <-chan any, altingList []util.AltingEntry, keyConversion map[string]key.Event) chan interface{} {
 	var em eventMachine
 
 	em.dblclickp = image.Point{0, 0}
@@ -35,21 +33,6 @@ func FilterEvents(queue screen.EventDeque, altingList []util.AltingEntry, keyCon
 	lastWheel := time.Unix(0, 0)
 
 	var ticker *time.Ticker = nil
-
-	in := make(chan interface{})
-
-	go func() {
-		for {
-			event := queue.NextEvent()
-			in <- event
-			switch e := event.(type) {
-			case lifecycle.Event:
-				if e.To == lifecycle.StageDead {
-					return
-				}
-			}
-		}
-	}()
 
 	go func() {
 		for {

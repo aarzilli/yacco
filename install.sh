@@ -100,7 +100,7 @@ EOF
 function install_yacco {
 	echo install yacco
 	mkdir -p bin
-	go build
+	go build -tags gio
 	mv yacco bin
 	cp -f bin/yacco $destdir/yaccodir/yacco
 	make_launcher

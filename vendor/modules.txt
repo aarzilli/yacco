@@ -1,3 +1,53 @@
+# gioui.org v0.10.3
+## explicit; go 1.24.0
+gioui.org/app
+gioui.org/app/internal/ibus
+gioui.org/app/internal/windows
+gioui.org/app/internal/xkb
+gioui.org/f32
+gioui.org/font
+gioui.org/font/gofont
+gioui.org/font/opentype
+gioui.org/gesture
+gioui.org/gpu
+gioui.org/gpu/internal/d3d11
+gioui.org/gpu/internal/driver
+gioui.org/gpu/internal/metal
+gioui.org/gpu/internal/opengl
+gioui.org/gpu/internal/vulkan
+gioui.org/internal/byteslice
+gioui.org/internal/cocoainit
+gioui.org/internal/d3d11
+gioui.org/internal/debug
+gioui.org/internal/egl
+gioui.org/internal/f32
+gioui.org/internal/f32color
+gioui.org/internal/fling
+gioui.org/internal/gl
+gioui.org/internal/ops
+gioui.org/internal/scene
+gioui.org/internal/stroke
+gioui.org/internal/vk
+gioui.org/io/clipboard
+gioui.org/io/event
+gioui.org/io/input
+gioui.org/io/key
+gioui.org/io/pointer
+gioui.org/io/semantic
+gioui.org/io/system
+gioui.org/io/transfer
+gioui.org/layout
+gioui.org/op
+gioui.org/op/clip
+gioui.org/op/paint
+gioui.org/text
+gioui.org/unit
+gioui.org/widget
+gioui.org/widget/material
+# gioui.org/shader v1.0.9
+## explicit; go 1.16
+gioui.org/shader
+gioui.org/shader/gio
 # github.com/BurntSushi/xgb v0.0.0-20160522181843-27f122750802 => github.com/aarzilli/xgb v0.0.0-20170123161437-2ca2a6c0622c
 ## explicit
 github.com/BurntSushi/xgb
@@ -12,8 +62,23 @@ github.com/aarzilli/go2def/visit
 ## explicit; go 1.23
 github.com/fsnotify/fsnotify
 github.com/fsnotify/fsnotify/internal
-# github.com/godbus/dbus/v5 v5.1.0
-## explicit; go 1.12
+# github.com/go-text/typesetting v0.3.5
+## explicit; go 1.19
+github.com/go-text/typesetting/bidi
+github.com/go-text/typesetting/di
+github.com/go-text/typesetting/font
+github.com/go-text/typesetting/font/cff
+github.com/go-text/typesetting/font/cff/interpreter
+github.com/go-text/typesetting/font/opentype
+github.com/go-text/typesetting/font/opentype/tables
+github.com/go-text/typesetting/fontscan
+github.com/go-text/typesetting/harfbuzz
+github.com/go-text/typesetting/internal/unicodedata
+github.com/go-text/typesetting/language
+github.com/go-text/typesetting/segmenter
+github.com/go-text/typesetting/shaping
+# github.com/godbus/dbus/v5 v5.2.2
+## explicit; go 1.20
 github.com/godbus/dbus/v5
 # github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0 => github.com/aarzilli/freetype v0.0.0-20180724121948-6c8832ae5783
 ## explicit
@@ -36,7 +101,7 @@ github.com/sourcegraph/jsonrpc2
 # github.com/wendal/readline-go v0.0.0-20130305043046-3ff003ef4c80
 ## explicit
 github.com/wendal/readline-go
-# golang.org/x/exp v0.0.0-20180710024300-14dda7b62fcd => github.com/aarzilli/exp v0.0.0-20250508142343-e302c350bfce
+# golang.org/x/exp v0.0.0-20250408133849-7e4ce0ab07d0 => github.com/aarzilli/exp v0.0.0-20250508142343-e302c350bfce
 ## explicit
 golang.org/x/exp/shiny/driver
 golang.org/x/exp/shiny/driver/gldriver
@@ -49,12 +114,34 @@ golang.org/x/exp/shiny/driver/internal/win32
 golang.org/x/exp/shiny/driver/internal/x11key
 golang.org/x/exp/shiny/driver/windriver
 golang.org/x/exp/shiny/driver/x11driver
+golang.org/x/exp/shiny/iconvg
+golang.org/x/exp/shiny/iconvg/internal/gradient
+golang.org/x/exp/shiny/materialdesign/icons
 golang.org/x/exp/shiny/screen
-# golang.org/x/image v0.0.0-20180708004352-c73c2afc3b81
-## explicit
+# golang.org/x/image v0.49.0
+## explicit; go 1.26.0
+golang.org/x/image/ccitt
+golang.org/x/image/draw
 golang.org/x/image/font
+golang.org/x/image/font/gofont/gobold
+golang.org/x/image/font/gofont/gobolditalic
+golang.org/x/image/font/gofont/goitalic
+golang.org/x/image/font/gofont/gomedium
+golang.org/x/image/font/gofont/gomediumitalic
+golang.org/x/image/font/gofont/gomono
+golang.org/x/image/font/gofont/gomonobold
+golang.org/x/image/font/gofont/gomonobolditalic
+golang.org/x/image/font/gofont/gomonoitalic
+golang.org/x/image/font/gofont/goregular
+golang.org/x/image/font/gofont/gosmallcaps
+golang.org/x/image/font/gofont/gosmallcapsitalic
+golang.org/x/image/internal/safemath
+golang.org/x/image/math/f32
 golang.org/x/image/math/f64
 golang.org/x/image/math/fixed
+golang.org/x/image/tiff
+golang.org/x/image/tiff/lzw
+golang.org/x/image/vector
 # golang.org/x/mobile v0.0.0-20180719123216-371a4e8cb797
 ## explicit
 golang.org/x/mobile/event/key
@@ -64,29 +151,47 @@ golang.org/x/mobile/event/paint
 golang.org/x/mobile/event/size
 golang.org/x/mobile/geom
 golang.org/x/mobile/gl
-# golang.org/x/mod v0.6.0-dev.0.20220419223038-86c51ed26bb4
-## explicit; go 1.17
+# golang.org/x/mod v0.43.0
+## explicit; go 1.26.0
 golang.org/x/mod/semver
-# golang.org/x/sys v0.13.0
-## explicit; go 1.17
-golang.org/x/sys/execabs
+# golang.org/x/net v0.63.0
+## explicit; go 1.26.0
+golang.org/x/net/idna
+# golang.org/x/sync v0.25.0
+## explicit; go 1.26.0
+golang.org/x/sync/errgroup
+# golang.org/x/sys v0.51.0
+## explicit; go 1.26.0
+golang.org/x/sys/cpu
 golang.org/x/sys/unix
 golang.org/x/sys/windows
-# golang.org/x/tools v0.1.12
-## explicit; go 1.18
+golang.org/x/sys/windows/registry
+# golang.org/x/text v0.45.0
+## explicit; go 1.26.0
+golang.org/x/text/runes
+golang.org/x/text/secure/bidirule
+golang.org/x/text/transform
+golang.org/x/text/unicode/bidi
+golang.org/x/text/unicode/norm
+# golang.org/x/tools v0.53.0
+## explicit; go 1.26.0
+golang.org/x/tools/go/ast/edge
+golang.org/x/tools/go/ast/inspector
 golang.org/x/tools/go/gcexportdata
-golang.org/x/tools/go/internal/gcimporter
-golang.org/x/tools/go/internal/packagesdriver
-golang.org/x/tools/go/internal/pkgbits
 golang.org/x/tools/go/packages
+golang.org/x/tools/go/types/objectpath
 golang.org/x/tools/internal/event
 golang.org/x/tools/internal/event/core
 golang.org/x/tools/internal/event/keys
 golang.org/x/tools/internal/event/label
+golang.org/x/tools/internal/gcimporter
 golang.org/x/tools/internal/gocommand
+golang.org/x/tools/internal/moremaps
 golang.org/x/tools/internal/packagesinternal
-golang.org/x/tools/internal/typeparams
+golang.org/x/tools/internal/pkgbits
+golang.org/x/tools/internal/stdlib
 golang.org/x/tools/internal/typesinternal
+golang.org/x/tools/internal/versions
 # golang.org/x/exp => github.com/aarzilli/exp v0.0.0-20250508142343-e302c350bfce
 # github.com/BurntSushi/xgb => github.com/aarzilli/xgb v0.0.0-20170123161437-2ca2a6c0622c
 # github.com/golang/freetype => github.com/aarzilli/freetype v0.0.0-20180724121948-6c8832ae5783

@@ -560,6 +560,9 @@ func NewEvent(e interface{}) EventOrRunnable {
 }
 
 func NewRunnable(r func()) EventOrRunnable {
+	if r == nil {
+		fmt.Printf("here!\n")
+	}
 	return EventOrRunnable{r: r}
 }
 

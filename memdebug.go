@@ -22,14 +22,13 @@ func (sup *memdebugsup) add(name string, x uintptr) {
 func memdebug(w io.Writer) {
 	fmt.Fprintf(w, "WINDOW:\n")
 	var sup = memdebugsup{0, w}
-	sup.add("\tShiny buffer", uintptr(len(Wnd.wndb.RGBA().Pix)*2))
 	sup.add("\tSecond buffer", uintptr(len(Wnd.img.Pix)))
 	var wordsz uintptr
 	for i := range Wnd.Words {
 		wordsz += uintptr(len(Wnd.Words[i]))
 	}
 	sup.add("\tWords", wordsz)
-	sup.add("\tInvalid Rectangles", uintptr(cap(Wnd.invalidRects)*8*4))
+	backendMemdebug(&sup)
 	fmt.Fprintf(w, "EDITORS:\n")
 	buffers := map[*buf.Buffer]struct{}{}
 	for i, col := range Wnd.cols.cols {
