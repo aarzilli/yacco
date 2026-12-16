@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"image"
+	"image/draw"
 	"io"
 	"math"
 	"os/exec"
@@ -51,6 +52,7 @@ type backendWindow struct {
 	w    *app.Window
 	ops  op.Ops
 	btns pointer.Buttons
+	img2 *image.RGBA
 
 	canInvalidate bool
 	lastIMESel    key.SelectionCmd
@@ -304,12 +306,28 @@ func (w *Window) dodraw(source input.Source, size image.Point) {
 		pointer.CursorCrosshair.Add(ops)
 	}
 
+	img := w.img
+
+	if Tooltip.Visible || Compl.Visible {
+		if w.img2 == nil || w.img2.Bounds().Max.X < img.Bounds().Max.X || w.img2.Bounds().Max.Y < img.Bounds().Max.Y {
+			w.img2 = image.NewRGBA(img.Bounds())
+		}
+		draw.Draw(w.img2, img.Bounds(), img, image.ZP, draw.Src)
+		if Tooltip.Visible {
+			draw.Draw(w.img2, Tooltip.R, Tooltip.B, image.ZP, draw.Src)
+		}
+		if Compl.Visible {
+			draw.Draw(w.img2, Compl.R, Compl.B, image.ZP, draw.Src)
+		}
+		img = w.img2
+	}
+
 	areaStack := clip.Rect(image.Rectangle{Max: size}).Push(ops)
 	source.Execute(key.FocusCmd{Tag: eventTag})
 	event.Op(ops, eventTag)
 	areaStack.Pop()
 
-	paint.NewImageOp(w.img).Add(ops)
+	paint.NewImageOp(img).Add(ops)
 	stack2 := clip.Rect{image.Point{0, 0}, w.bounds.Max}.Push(ops)
 	paint.PaintOp{}.Add(ops)
 	stack2.Pop()
@@ -396,8 +414,12 @@ func (w *Window) backendUiEventLoop(ei any) {
 		if ec.buf != nil {
 			ec.fr.Sel.S = e.Range.Start
 			ec.fr.Sel.E = e.Range.End
+			l := ec.fr.Sel.E - ec.fr.Sel.S
 			ec.buf.Replace([]rune(e.Text), &ec.fr.Sel, false, ec.eventChan, util.EO_KBD)
 			ec.br()
+			if l == 0 {
+				Compl.Start(ec, 0)
+			}
 			w.updateSnippet = true
 			w.imeSnippet = ec.fr.Sel
 		}
