@@ -439,7 +439,7 @@ func (w *Window) backendUiEventLoop(ei any) {
 			w.imeSnippet = ec.fr.Sel
 		}
 	case key.Event:
-		if e.State == key.Release {
+		if e.State == key.Press {
 			if !w.focused || time.Since(w.focusedTime) < 150*time.Millisecond {
 				return
 			}
