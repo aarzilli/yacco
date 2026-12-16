@@ -310,7 +310,7 @@ func (w *Window) dodraw(source input.Source, size image.Point) {
 	ops.Reset()
 
 	if w.moveCursor {
-		pointer.CursorCrosshair.Add(ops)
+		pointer.CursorAllScroll.Add(ops)
 	}
 
 	img := w.img
