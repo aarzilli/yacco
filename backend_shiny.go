@@ -296,3 +296,7 @@ func backendMemdebug(sup *memdebugsup) {
 	sup.add("\tBackend buffer", uintptr(len(Wnd.wndb.RGBA().Pix)*2))
 	sup.add("\tInvalid Rectangles", uintptr(cap(Wnd.invalidRects)*8*4))
 }
+
+func backendName() string {
+	return "shiny"
+}

@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/draw"
 	"io"
@@ -591,7 +592,24 @@ func (w *Window) clipboardGet(f func(string)) {
 	w.w.Invalidate()
 }
 
-func backendMemdebug(sub *memdebugsup) {
+func backendMemdebug(sup *memdebugsup) {
+	sup.add("\tBackend buffer", uintptr(len(Wnd.img2.Pix)*2))
+}
+
+func backendName() string {
+	var vet string = "unknown"
+	if Wnd.viewEvent != nil {
+		vet = fmt.Sprintf("%T", Wnd.viewEvent)
+		const app = "app."
+		const viewevent = "ViewEvent"
+		if strings.HasPrefix(vet, app) {
+			vet = vet[len(app):]
+		}
+		if strings.HasSuffix(vet, viewevent) {
+			vet = vet[:len(vet)-len(viewevent)]
+		}
+	}
+	return "gio connected through " + vet
 }
 
 func (w *backendWindow) setIcon(icon image.Image) {

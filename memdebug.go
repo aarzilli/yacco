@@ -20,6 +20,7 @@ func (sup *memdebugsup) add(name string, x uintptr) {
 }
 
 func memdebug(w io.Writer) {
+	fmt.Fprintf(w, "Backend: %s\n", backendName())
 	fmt.Fprintf(w, "WINDOW:\n")
 	var sup = memdebugsup{0, w}
 	sup.add("\tSecond buffer", uintptr(len(Wnd.img.Pix)))
