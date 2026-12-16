@@ -716,7 +716,7 @@ func (fr *Frame) drawTickOld(idx int) image.Rectangle {
 
 func (fr *Frame) TickRect() image.Rectangle {
 	var x, y int
-	if len(fr.glyphs) == 0 {
+	if len(fr.glyphs) == 0 || fr.Sel.S-fr.Top < 0 {
 		p := fr.initialInsPoint()
 		x = p.X.Floor()
 		y = p.Y.Floor()

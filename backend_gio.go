@@ -222,6 +222,8 @@ func backendEvents() <-chan any {
 					}
 				}
 
+				updateIME := false
+
 				for {
 					e, ok := e.Source.Event(
 						pointer.Filter{
@@ -254,8 +256,12 @@ func backendEvents() <-chan any {
 					}
 					switch e := e.(type) {
 					case pointer.Event:
+						if e.Kind != pointer.Move {
+							updateIME = true
+						}
 						Wnd.pointerEvent(&e, in)
 					default:
+						updateIME = true
 						in <- e
 					}
 				}
@@ -266,10 +272,12 @@ func backendEvents() <-chan any {
 				})
 				<-wait
 				Wnd.canInvalidate = true
-				Wnd.backendIMEUpdateSelection(e.Source)
-				if Wnd.updateSnippet {
-					Wnd.backendIMEUpdateSnippet(e.Source)
-					Wnd.updateSnippet = false
+				if updateIME || Wnd.updateSnippet {
+					Wnd.backendIMEUpdateSelection(e.Source)
+					if Wnd.updateSnippet {
+						Wnd.backendIMEUpdateSnippet(e.Source)
+						Wnd.updateSnippet = false
+					}
 				}
 
 				Wnd.dodraw(e.Source, e.Size)
@@ -414,6 +422,7 @@ func (w *Window) backendUiEventLoop(ei any) {
 		if ec.buf != nil {
 			ec.fr.Sel.S = e.Range.Start
 			ec.fr.Sel.E = e.Range.End
+			ec.buf.FixSel(&ec.fr.Sel)
 			l := ec.fr.Sel.E - ec.fr.Sel.S
 			ec.buf.Replace([]rune(e.Text), &ec.fr.Sel, false, ec.eventChan, util.EO_KBD)
 			ec.br()
