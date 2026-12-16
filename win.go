@@ -526,7 +526,7 @@ func (w *Window) SetTick(p image.Point) {
 		}
 	}
 	if ibusReset {
-		ibus.Reset()
+		w.backendIMEReset(p)
 	}
 }
 

@@ -300,3 +300,7 @@ func backendMemdebug(sup *memdebugsup) {
 func backendName() string {
 	return "shiny"
 }
+
+func (w *Window) backendIMEReset(p image.Point) {
+	ibus.Reset()
+}

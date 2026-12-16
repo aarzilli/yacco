@@ -57,8 +57,6 @@ type backendWindow struct {
 
 	canInvalidate bool
 	lastIMESel    key.SelectionCmd
-	updateSnippet bool
-	imeSnippet    util.Sel
 	lastSnippet   string
 	sideChan      chan func(input.Source)
 	clipboardTgt  func(string)
@@ -68,6 +66,7 @@ type backendWindow struct {
 	focusedTime   time.Time
 	pxPerDp       float32
 	delayedIcon   image.Image
+	eventSource   *input.Source
 
 	wlWarper     *wlwarp.Warper
 	wlWarperInit bool
@@ -225,6 +224,8 @@ func backendEvents() <-chan any {
 
 				updateIME := false
 
+				Wnd.eventSource = &e.Source
+
 				for {
 					e, ok := e.Source.Event(
 						pointer.Filter{
@@ -272,13 +273,10 @@ func backendEvents() <-chan any {
 					close(wait)
 				})
 				<-wait
+				Wnd.eventSource = nil
 				Wnd.canInvalidate = true
-				if updateIME || Wnd.updateSnippet {
+				if updateIME {
 					Wnd.backendIMEUpdateSelection(e.Source)
-					if Wnd.updateSnippet {
-						Wnd.backendIMEUpdateSnippet(e.Source)
-						Wnd.updateSnippet = false
-					}
 				}
 
 				Wnd.dodraw(e.Source, e.Size)
@@ -430,8 +428,6 @@ func (w *Window) backendUiEventLoop(ei any) {
 			if l == 0 {
 				Compl.Start(ec, 0)
 			}
-			w.updateSnippet = true
-			w.imeSnippet = ec.fr.Sel
 		}
 	case key.SelectionEvent:
 		lp := w.TranslatePosition(w.lastWhere, true)
@@ -444,9 +440,8 @@ func (w *Window) backendUiEventLoop(ei any) {
 	case key.SnippetEvent:
 		lp := w.TranslatePosition(w.lastWhere, true)
 		ec := lp.asExecContext(true)
-		if ec.fr != nil {
-			w.updateSnippet = true
-			w.imeSnippet = ec.fr.Sel
+		if ec.fr != nil && Wnd.eventSource != nil {
+			w.backendIMEUpdateSnippet(*Wnd.eventSource, &ec, util.Sel{e.Start, e.End})
 		}
 	case key.Event:
 		if e.State == key.Press {
@@ -455,11 +450,6 @@ func (w *Window) backendUiEventLoop(ei any) {
 			}
 			lp := w.TranslatePosition(w.lastWhere, true)
 			w.Type(lp, gio2mobileKey(e))
-			ec := lp.asExecContext(true)
-			if ec.fr != nil {
-				w.updateSnippet = true
-				w.imeSnippet = ec.fr.Sel
-			}
 		}
 	case transfer.DataEvent:
 		b, err := io.ReadAll(e.Open())
@@ -563,13 +553,23 @@ func (w *Window) backendIMEUpdateSelection(source input.Source) {
 	}
 }
 
-func (w *Window) backendIMEUpdateSnippet(source input.Source) {
-	lp := w.TranslatePosition(w.lastWhere, true)
-	ec := lp.asExecContext(true)
+func (w *Window) backendIMEUpdateSnippet(source input.Source, ec *ExecContext, sel util.Sel) {
 	if ec.buf != nil {
-		text := string(ec.buf.SelectionRunes(w.imeSnippet))
-		snip := key.Snippet{key.Range{w.imeSnippet.S, w.imeSnippet.E}, text}
+		ec.buf.FixSel(&sel)
+		text := string(ec.buf.SelectionRunes(sel))
+		snip := key.Snippet{key.Range{sel.S, sel.E}, text}
 		source.Execute(key.SnippetCmd{eventTag, snip})
+	}
+}
+
+func (w *Window) backendIMEReset(p image.Point) {
+	if w.eventSource != nil {
+		w.backendIMEUpdateSelection(*w.eventSource)
+		lp := w.TranslatePosition(p, true)
+		ec := lp.asExecContext(true)
+		if ec.buf != nil && ec.fr != nil {
+			w.backendIMEUpdateSnippet(*w.eventSource, &ec, ec.fr.Sel)
+		}
 	}
 }
 
