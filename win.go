@@ -868,7 +868,7 @@ func (w *Window) Type(lp LogicalPos, e key.Event) {
 				// hide tooltip if we moved to a position where it shouldn't be visible
 				HideCompl(false)
 			}
-		} else if e.Rune > 0 {
+		} else if e.Rune > 0 && e.Modifiers&^key.ModShift == 0 {
 			LastTypeTime = time.Now()
 			if lp.tagfr == nil && ec.ed != nil {
 				activeEditor = ec.ed
