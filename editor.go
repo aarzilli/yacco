@@ -774,6 +774,10 @@ func (ed *Editor) MinimapExit() {
 	ed.BufferRefreshEx(true, false, -1)
 }
 
+func (ed *Editor) canDoIME() bool {
+	return ed != nil && ed.bodybuf.Name[0] != '+'
+}
+
 type fileInfos []os.FileInfo
 
 func (fis fileInfos) Less(i, j int) bool {

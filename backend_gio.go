@@ -436,9 +436,11 @@ func (w *Window) backendUiEventLoop(ei any) {
 		lp := w.TranslatePosition(w.lastWhere, true)
 		ec := lp.asExecContext(true)
 		if ec.buf != nil {
-			ec.fr.Sel.S = e.Range.Start
-			ec.fr.Sel.E = e.Range.End
-			ec.buf.FixSel(&ec.fr.Sel)
+			if ec.ed.canDoIME() {
+				ec.fr.Sel.S = e.Range.Start
+				ec.fr.Sel.E = e.Range.End
+				ec.buf.FixSel(&ec.fr.Sel)
+			}
 			l := ec.fr.Sel.E - ec.fr.Sel.S
 			ec.buf.Replace([]rune(e.Text), &ec.fr.Sel, false, ec.eventChan, util.EO_KBD)
 			ec.br()
@@ -449,7 +451,7 @@ func (w *Window) backendUiEventLoop(ei any) {
 	case key.SelectionEvent:
 		lp := w.TranslatePosition(w.lastWhere, true)
 		ec := lp.asExecContext(true)
-		if ec.buf != nil {
+		if ec.buf != nil && ec.ed.canDoIME() {
 			ec.fr.Sel.S = e.Start
 			ec.fr.Sel.E = e.End
 			ec.br()
