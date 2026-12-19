@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -55,7 +56,7 @@ type backendWindow struct {
 	btns pointer.Buttons
 	img2 *image.RGBA
 
-	canInvalidate bool
+	canInvalidate atomic.Bool
 	lastIMESel    key.SelectionCmd
 	lastSnippet   string
 	sideChan      chan func(input.Source)
@@ -89,7 +90,7 @@ func backendNewWindow(w *backendWindow, s backendScreen, width, height int, icon
 		}
 	})
 	w.sideChan = make(chan func(input.Source), 20)
-	w.canInvalidate = true
+	w.canInvalidate.Store(true)
 	w.delayedIcon = icon
 	return nil
 }
@@ -169,10 +170,23 @@ func (w *Window) setupBuffer(sz image.Point) {
 }
 
 func (w *Window) FlushImage(rects ...image.Rectangle) {
-	if w.canInvalidate {
+	if w.canInvalidate.Load() {
 		w.w.Invalidate()
 	}
+
+	if w.img2 == nil || w.img2.Bounds().Max.X < w.img.Bounds().Max.X || w.img2.Bounds().Max.Y < w.img.Bounds().Max.Y {
+		w.img2 = image.NewRGBA(w.img.Bounds())
+	}
+	draw.Draw(w.img2, w.img.Bounds(), w.img, image.ZP, draw.Src)
+	if Tooltip.Visible {
+		draw.Draw(w.img2, Tooltip.R, Tooltip.B, image.ZP, draw.Src)
+	}
+	if Compl.Visible {
+		draw.Draw(w.img2, Compl.R, Compl.B, image.ZP, draw.Src)
+	}
 }
+
+const flushImageFrameTimeout = 100 * time.Millisecond
 
 func (w *Window) Close() {
 	w.w.Perform(system.ActionClose)
@@ -202,7 +216,7 @@ func backendEvents() <-chan any {
 				FsQuit()
 				return
 			case app.FrameEvent:
-				Wnd.canInvalidate = false
+				Wnd.canInvalidate.Store(false)
 				Wnd.pxPerDp = e.Metric.PxPerDp
 				if e.Size != Wnd.bounds.Max {
 					if e.Size.X <= Wnd.img.Bounds().Max.X && e.Size.Y <= Wnd.img.Bounds().Max.Y {
@@ -277,7 +291,7 @@ func backendEvents() <-chan any {
 				})
 				<-wait
 				Wnd.eventSource = nil
-				Wnd.canInvalidate = true
+				Wnd.canInvalidate.Store(true)
 				if updateIME {
 					Wnd.backendIMEUpdateSelection(e.Source)
 				}
@@ -325,20 +339,9 @@ func (w *Window) dodraw(source input.Source, size image.Point) {
 		pointer.CursorAllScroll.Add(ops)
 	}
 
-	img := w.img
-
-	if Tooltip.Visible || Compl.Visible {
-		if w.img2 == nil || w.img2.Bounds().Max.X < img.Bounds().Max.X || w.img2.Bounds().Max.Y < img.Bounds().Max.Y {
-			w.img2 = image.NewRGBA(img.Bounds())
-		}
-		draw.Draw(w.img2, img.Bounds(), img, image.ZP, draw.Src)
-		if Tooltip.Visible {
-			draw.Draw(w.img2, Tooltip.R, Tooltip.B, image.ZP, draw.Src)
-		}
-		if Compl.Visible {
-			draw.Draw(w.img2, Compl.R, Compl.B, image.ZP, draw.Src)
-		}
-		img = w.img2
+	if w.img2 == nil {
+		w.img2 = image.NewRGBA(w.img.Bounds())
+		draw.Draw(w.img2, w.img.Bounds(), w.img, image.ZP, draw.Src)
 	}
 
 	areaStack := clip.Rect(image.Rectangle{Max: size}).Push(ops)
@@ -346,7 +349,7 @@ func (w *Window) dodraw(source input.Source, size image.Point) {
 	event.Op(ops, eventTag)
 	areaStack.Pop()
 
-	paint.NewImageOp(img).Add(ops)
+	paint.NewImageOp(w.img2).Add(ops)
 	stack2 := clip.Rect{image.Point{0, 0}, w.bounds.Max}.Push(ops)
 	paint.PaintOp{}.Add(ops)
 	stack2.Pop()
