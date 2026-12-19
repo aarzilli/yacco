@@ -600,7 +600,9 @@ func (w *Window) clipboardSet(text string) {
 }
 
 func (w *Window) clipboardGetPrimary(f func(string)) {
-	f(iclipboard.GetPrimary())
+	if x11ve, ok := w.viewEvent.(app.X11ViewEvent); ok && x11ve.Valid() {
+		f(iclipboard.GetPrimary())
+	}
 }
 
 func (w *Window) clipboardGet(f func(string)) {
