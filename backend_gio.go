@@ -128,6 +128,9 @@ func (w *backendWindow) WarpMouse(p image.Point) {
 			w.wlWarperInit = true
 			w.wlWarper = wlwarp.New(ve.Display)
 			w.wlUIScale = waylandDetectUIScale()
+			// wlwarp.New does roundtrips that can steal gio's events, see
+			// the comment on setIcon in backendEvents.
+			defer w.w.Invalidate()
 		}
 		if !w.wlWarper.Available() {
 			return
@@ -282,14 +285,23 @@ func backendEvents() <-chan any {
 				Wnd.dodraw(e.Source, e.Size)
 				e.Frame(&Wnd.ops)
 
+				// The icon is set after the first frame rather than on the
+				// ViewEvent: on wayland setting it does roundtrips on a private
+				// queue, which also read gio's pending events off the socket
+				// (in particular the initial xdg_surface.configure). Gio
+				// dispatches those without returning from its poll, so it
+				// would stall forever without ever producing a FrameEvent.
+				// The Invalidate wakes gio's poll up in case it happens again.
+				if Wnd.delayedIcon != nil {
+					Wnd.setIcon(Wnd.delayedIcon)
+					Wnd.delayedIcon = nil
+					Wnd.w.Invalidate()
+				}
+
 			case app.ViewEvent:
 				Wnd.viewEvent = e
 				if x11ve, ok := e.(app.X11ViewEvent); ok && x11ve.Valid() {
 					iclipboard.Start()
-				}
-				if Wnd.delayedIcon != nil {
-					Wnd.setIcon(Wnd.delayedIcon)
-					Wnd.delayedIcon = nil
 				}
 			case app.ConfigEvent:
 				if Wnd.focused != e.Config.Focused {
