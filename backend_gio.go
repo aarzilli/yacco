@@ -397,10 +397,15 @@ func (w *backendWindow) pointerEvent(e *pointer.Event, in chan<- any) {
 		in <- me
 	}
 
-	if int(e.Scroll.Y)/10 != 0 {
+	scrollFactor := float32(75)
+	if _, ok := w.viewEvent.(app.X11ViewEvent); ok {
+		scrollFactor = 10
+	}
+
+	if int(e.Scroll.Y/scrollFactor) != 0 {
 		in <- util.WheelEvent{
 			Where: image.Point{int(e.Position.X), int(e.Position.Y)},
-			Count: int(e.Scroll.Y / 10),
+			Count: int(e.Scroll.Y / scrollFactor),
 		}
 	}
 }
