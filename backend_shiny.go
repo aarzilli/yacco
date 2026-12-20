@@ -301,6 +301,9 @@ func backendName() string {
 	return "shiny"
 }
 
+func (w *Window) backendIMEAllow(allow bool) {
+}
+
 func (w *Window) backendIMEReset(p image.Point) {
 	ibus.Reset()
 }

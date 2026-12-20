@@ -528,6 +528,8 @@ func (w *Window) SetTick(p image.Point) {
 	if ibusReset {
 		w.backendIMEReset(p)
 	}
+	ec := lp.asExecContext(true)
+	w.backendIMEAllow(ec.buf != nil && ec.ed.canDoIME())
 }
 
 func dist(a, b image.Point) float32 {

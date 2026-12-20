@@ -58,6 +58,7 @@ type backendWindow struct {
 
 	canInvalidate atomic.Bool
 	lastIMESel    key.SelectionCmd
+	imeAllowed    bool
 	lastSnippet   string
 	sideChan      chan func(input.Source)
 	clipboardTgt  func(string)
@@ -301,13 +302,6 @@ func backendEvents() <-chan any {
 				Wnd.dodraw(e.Source, e.Size)
 				e.Frame(&Wnd.ops)
 
-				// The icon is set after the first frame rather than on the
-				// ViewEvent: on wayland setting it does roundtrips on a private
-				// queue, which also read gio's pending events off the socket
-				// (in particular the initial xdg_surface.configure). Gio
-				// dispatches those without returning from its poll, so it
-				// would stall forever without ever producing a FrameEvent.
-				// The Invalidate wakes gio's poll up in case it happens again.
 				if Wnd.delayedIcon != nil {
 					Wnd.setIcon(Wnd.delayedIcon)
 					Wnd.delayedIcon = nil
@@ -461,6 +455,10 @@ func (w *Window) backendUiEventLoop(ei any) {
 			ec.fr.Sel.E = e.End
 			ec.br()
 		}
+	case key.FocusEvent:
+		if e.Focus {
+			w.eventSource.Execute(key.SoftKeyboardCmd{Show: w.imeAllowed})
+		}
 	case key.SnippetEvent:
 		lp := w.TranslatePosition(w.lastWhere, true)
 		ec := lp.asExecContext(true)
@@ -574,6 +572,16 @@ func (w *Window) backendIMEUpdateSelection(source input.Source) {
 	if w.lastIMESel != imeSel {
 		source.Execute(imeSel)
 		w.lastIMESel = imeSel
+	}
+}
+
+func (w *Window) backendIMEAllow(allow bool) {
+	if allow == w.imeAllowed {
+		return
+	}
+	w.imeAllowed = allow
+	if w.eventSource != nil {
+		w.eventSource.Execute(key.SoftKeyboardCmd{Show: w.imeAllowed})
 	}
 }
 
