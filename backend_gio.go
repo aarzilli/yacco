@@ -121,6 +121,8 @@ func (w *backendWindow) WarpMouse(p image.Point) {
 			0, 0, 0, 0,
 			tx, ty)
 
+		C.XSync(dpy, C.False)
+
 	case app.WaylandViewEvent:
 		if !ve.Valid() {
 			return
