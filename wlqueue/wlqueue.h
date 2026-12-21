@@ -19,6 +19,7 @@ struct wlqueue {
 };
 
 struct wlqueue *wlqueue_new(struct wl_display *dpy);
+int wlqueue_poll(struct wl_display *dpy);
 void *wlqueue_bind(struct wlqueue *q, const struct wl_interface *iface, uint32_t version);
 
 #endif

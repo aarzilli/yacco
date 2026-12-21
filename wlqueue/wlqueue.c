@@ -1,5 +1,7 @@
 //go:build linux
 
+#include <errno.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wayland-client.h>
@@ -82,4 +84,17 @@ void *wlqueue_bind(struct wlqueue *q, const struct wl_interface *iface, uint32_t
 		return wl_registry_bind(q->reg, g->name, iface, version);
 	}
 	return NULL;
+}
+
+// wlqueue_poll waits for the display connection to become readable. Returns 1
+// if it is, 0 if interrupted, -1 on error.
+int wlqueue_poll(struct wl_display *dpy) {
+	struct pollfd pfd = { .fd = wl_display_get_fd(dpy), .events = POLLIN };
+	if (poll(&pfd, 1, -1) < 0) {
+		return errno == EINTR ? 0 : -1;
+	}
+	if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+		return -1;
+	}
+	return (pfd.revents & POLLIN) ? 1 : 0;
 }

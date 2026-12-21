@@ -21,6 +21,7 @@ import (
 	"github.com/aarzilli/yacco/textframe"
 	"github.com/aarzilli/yacco/util"
 	"github.com/aarzilli/yacco/wlicon"
+	"github.com/aarzilli/yacco/wlprimary"
 	"github.com/aarzilli/yacco/wlqueue"
 	"github.com/aarzilli/yacco/wlwarp"
 
@@ -77,6 +78,7 @@ type backendWindow struct {
 	wlOnce    sync.Once
 	wlQueue   *wlqueue.Queue
 	wlWarper  *wlwarp.Warper
+	wlPrimary *wlprimary.Primary
 	wlUIScale float32
 }
 
@@ -156,6 +158,7 @@ func (w *backendWindow) wlSetup(ve app.WaylandViewEvent) {
 		w.wlQueue = wlqueue.New(ve.Display)
 		wlicon.Setup(w.wlQueue)
 		w.wlWarper = wlwarp.New(w.wlQueue)
+		w.wlPrimary = wlprimary.New(w.wlQueue)
 		w.wlUIScale = waylandDetectUIScale()
 		// The roundtrips done above read gio's events from the connection
 		// without waking it up: make sure it processes them.
@@ -628,11 +631,37 @@ func (w *Window) clipboardSet(text string) {
 		source.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(text))})
 	}
 	w.w.Invalidate()
+	// On X11 gio sets the primary selection too.
+	if ve, ok := w.viewEvent.(app.WaylandViewEvent); ok && ve.Valid() {
+		w.wlSetup(ve)
+		w.wlPrimary.Set(text)
+	}
 }
 
 func (w *Window) clipboardGetPrimary(f func(string)) {
-	if x11ve, ok := w.viewEvent.(app.X11ViewEvent); ok && x11ve.Valid() {
-		f(iclipboard.GetPrimary())
+	switch ve := w.viewEvent.(type) {
+	case app.X11ViewEvent:
+		if ve.Valid() {
+			f(iclipboard.GetPrimary())
+		}
+	case app.WaylandViewEvent:
+		if !ve.Valid() {
+			return
+		}
+		w.wlSetup(ve)
+		r, err := w.wlPrimary.Read()
+		if r == nil || err != nil {
+			return
+		}
+		// The owner of the primary selection could be slow to send it.
+		go func() {
+			defer r.Close()
+			b, err := io.ReadAll(r)
+			if err != nil {
+				return
+			}
+			sideChan <- func() { f(string(b)) }
+		}()
 	}
 }
 
