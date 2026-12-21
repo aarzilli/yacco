@@ -56,19 +56,20 @@ type backendWindow struct {
 	btns pointer.Buttons
 	img2 *image.RGBA
 
-	canInvalidate atomic.Bool
-	lastIMESel    key.SelectionCmd
-	imeAllowed    bool
-	lastSnippet   string
-	sideChan      chan func(input.Source)
-	clipboardTgt  func(string)
-	moveCursor    bool
-	viewEvent     app.ViewEvent
-	focused       bool
-	focusedTime   time.Time
-	pxPerDp       float32
-	delayedIcon   image.Image
-	eventSource   *input.Source
+	canInvalidate  atomic.Bool
+	lastIMESel     key.SelectionCmd
+	imeAllowed     bool
+	lastSnippet    string
+	sideChan       chan func(input.Source)
+	clipboardTgt   func(string)
+	moveCursor     bool
+	viewEvent      app.ViewEvent
+	focused        bool
+	focusedTime    time.Time
+	pxPerDp        float32
+	delayedIcon    image.Image
+	eventSource    *input.Source
+	residualScroll float32
 
 	wlWarper     *wlwarp.Warper
 	wlWarperInit bool
@@ -396,16 +397,20 @@ func (w *backendWindow) pointerEvent(e *pointer.Event, in chan<- any) {
 		in <- me
 	}
 
-	scrollFactor := float32(75)
-	if _, ok := w.viewEvent.(app.X11ViewEvent); ok {
-		scrollFactor = 10
-	}
-
-	if int(e.Scroll.Y/scrollFactor) != 0 {
-		in <- util.WheelEvent{
-			Where: image.Point{int(e.Position.X), int(e.Position.Y)},
-			Count: int(e.Scroll.Y / scrollFactor),
+	if e.Scroll.Y != 0 {
+		scrollFactor := float32(5)
+		if _, ok := w.viewEvent.(app.WaylandViewEvent); ok {
+			scrollFactor = 50
 		}
+		scrolly := e.Scroll.Y + w.residualScroll
+		intscroll := int(scrolly / scrollFactor)
+		if intscroll != 0 {
+			in <- util.WheelEvent{
+				Where: image.Point{int(e.Position.X), int(e.Position.Y)},
+				Count: intscroll,
+			}
+		}
+		w.residualScroll = scrolly - float32(intscroll)*scrollFactor
 	}
 }
 

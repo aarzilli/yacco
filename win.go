@@ -347,9 +347,9 @@ func (w *Window) UiEventLoop(ei *util.EventOrRunnable, events <-chan util.EventO
 		lp := w.TranslatePosition(e.Where, false)
 		if lp.sfr != nil {
 			if e.Count > 0 {
-				lp.sfr.Fr.Scroll(+1, 2*e.Count)
+				lp.sfr.Fr.Scroll(+1, e.Count)
 			} else {
-				lp.sfr.Fr.Scroll(-1, -2*e.Count)
+				lp.sfr.Fr.Scroll(-1, -e.Count)
 			}
 		} else if (lp.ed != nil) && (lp.tagfr != nil) {
 			lp.ed.expandedTag = e.Count > 0
