@@ -12,29 +12,42 @@ package wlwarp
 /*
 #cgo pkg-config: wayland-client
 #include <stdlib.h>
+#include "pointer_warp.h"
 #include "wlwarp.h"
 */
 import "C"
 
 import (
-	"sync"
 	"unsafe"
+
+	"github.com/aarzilli/yacco/wlqueue"
 )
 
 // Warper warps the pointer on surfaces of one Wayland display connection.
 type Warper struct {
-	mu sync.Mutex
-	w  *C.struct_wlwarp
+	q *wlqueue.Queue
+	w *C.struct_wlwarp
 }
 
-// New creates a Warper for display, a *wl_display. It shares the connection
-// with its owner, but uses a private event queue. Returns nil on failure.
-func New(display unsafe.Pointer) *Warper {
-	w := C.wlwarp_new((*C.struct_wl_display)(display))
+// New creates a Warper that uses q for its objects. It does a roundtrip on
+// q, which reads events from the connection: gio may need to be woken up
+// afterwards to process the events it queued. Returns nil on failure.
+func New(q *wlqueue.Queue) *Warper {
+	if q == nil {
+		return nil
+	}
+	q.Lock()
+	defer q.Unlock()
+	seat := q.Bind(unsafe.Pointer(&C.wl_seat_interface), 1)
+	warp := q.Bind(unsafe.Pointer(&C.wp_pointer_warp_v1_interface), 1)
+	w := C.wlwarp_new((*C.struct_wl_display)(q.Display()), (*C.struct_wl_seat)(seat), (*C.struct_wp_pointer_warp_v1)(warp))
 	if w == nil {
 		return nil
 	}
-	return &Warper{w: w}
+	// Receives the seat capabilities and, if the pointer is already inside a
+	// surface, its enter event.
+	q.Roundtrip()
+	return &Warper{q: q, w: w}
 }
 
 // Available reports whether the compositor supports wp_pointer_warp_v1.
@@ -49,7 +62,11 @@ func (w *Warper) Warp(surface unsafe.Pointer, x, y int) bool {
 	if w == nil {
 		return false
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	w.q.Lock()
+	defer w.q.Unlock()
+	// Process the events that gio's reader already queued for us.
+	if w.q.DispatchPending() != nil {
+		return false
+	}
 	return C.wlwarp_warp(w.w, (*C.struct_wl_surface)(surface), C.int(x), C.int(y)) > 0
 }

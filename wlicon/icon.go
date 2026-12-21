@@ -6,6 +6,7 @@ import (
 	"image"
 	"unsafe"
 
+	"github.com/aarzilli/yacco/wlqueue"
 	"golang.org/x/image/draw"
 )
 
@@ -16,20 +17,52 @@ import (
 #cgo pkg-config: wayland-client
 
 #include "wlicon.h"
+#include "xdg-toplevel-icon-v1-client-protocol.h"
 */
 import "C"
 
-func SetIcon(display, surface, toplevel unsafe.Pointer, icon image.Image) {
-	if display == nil || surface == nil || toplevel == nil {
+// setupQueue is the queue passed to the last successful call to Setup. There
+// is only ever one display per process, so one set of objects is enough.
+var setupQueue *wlqueue.Queue
+
+// Setup binds wl_shm and the toplevel icon manager on q and reports whether
+// the compositor supports the xdg-toplevel-icon-v1 protocol. It does a
+// roundtrip on q, which reads events from the connection: gio may need to be
+// woken up afterwards to process the events it queued.
+func Setup(q *wlqueue.Queue) bool {
+	if q == nil {
+		return false
+	}
+	q.Lock()
+	defer q.Unlock()
+	shm := q.Bind(unsafe.Pointer(&C.wl_shm_interface), 1)
+	mgr := q.Bind(unsafe.Pointer(&C.xdg_toplevel_icon_manager_v1_interface), 1)
+	if shm == nil || mgr == nil {
+		return false
+	}
+	C.nucular_wl_icon_init((*C.struct_wl_display)(q.Display()), (*C.struct_wl_shm)(shm), (*C.struct_xdg_toplevel_icon_manager_v1)(mgr))
+	if q.Roundtrip() != nil {
+		return false
+	}
+	setupQueue = q
+	return true
+}
+
+// SetIcon sets the icon of toplevel, a *xdg_toplevel, whose surface is
+// surface, a *wl_surface. Does nothing unless Setup(q) succeeded.
+func SetIcon(q *wlqueue.Queue, surface, toplevel unsafe.Pointer, icon image.Image) {
+	if q == nil || q != setupQueue || surface == nil || toplevel == nil {
 		return
 	}
-	dpy := (*C.struct_wl_display)(display)
+	q.Lock()
+	defer q.Unlock()
+	// Process updates to the preferred sizes queued by gio's reader.
+	if q.DispatchPending() != nil {
+		return
+	}
 
 	var sizes [16]C.int32_t
-	n := int(C.nucular_wl_icon_sizes(dpy, &sizes[0], C.int(len(sizes))))
-	if n < 0 {
-		return
-	}
+	n := int(C.nucular_wl_icon_sizes(&sizes[0], C.int(len(sizes))))
 
 	size := pickSize(sizes[:n], icon.Bounds())
 	if size <= 0 {
@@ -38,7 +71,7 @@ func SetIcon(display, surface, toplevel unsafe.Pointer, icon image.Image) {
 
 	pixels := iconPixels(icon, size)
 
-	C.nucular_wl_icon_set(dpy, (*C.struct_xdg_toplevel)(toplevel), (*C.struct_wl_surface)(surface), C.int32_t(size), unsafe.Pointer(&pixels[0]))
+	C.nucular_wl_icon_set((*C.struct_xdg_toplevel)(toplevel), (*C.struct_wl_surface)(surface), C.int32_t(size), unsafe.Pointer(&pixels[0]))
 }
 
 // pickSize returns the size of the square icon to send to the compositor:

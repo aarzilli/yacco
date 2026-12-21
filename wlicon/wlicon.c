@@ -13,11 +13,13 @@
 
 struct icon_ctx {
 	struct wl_display *dpy;
-	struct wl_event_queue *queue;
 	struct wl_shm *shm;
 	struct xdg_toplevel_icon_manager_v1 *mgr;
 	int32_t sizes[MAX_SIZES];
 	int nsizes;
+	// done is set by the done event: the compositor can send the list of
+	// sizes again, the next icon_size event starts a new list.
+	int done;
 };
 
 // Icon currently set on a toplevel. Both the icon object and its buffer must
@@ -28,35 +30,25 @@ struct icon_state {
 	struct wl_buffer *buf;
 };
 
-// There is only ever one display per process, cache the objects bound to it.
+// There is only ever one display per process, the objects bound to it are
+// set up once by nucular_wl_icon_init.
 static struct icon_ctx ctx;
 static struct icon_state state[MAX_TOPLEVELS];
 
-static void registry_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version) {
-	struct icon_ctx *c = data;
-	if (strcmp(iface, wl_shm_interface.name) == 0) {
-		c->shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
-	} else if (strcmp(iface, xdg_toplevel_icon_manager_v1_interface.name) == 0) {
-		c->mgr = wl_registry_bind(reg, name, &xdg_toplevel_icon_manager_v1_interface, 1);
-	}
-}
-
-static void registry_global_remove(void *data, struct wl_registry *reg, uint32_t name) {
-}
-
-static const struct wl_registry_listener registry_listener = {
-	registry_global,
-	registry_global_remove,
-};
-
 static void manager_icon_size(void *data, struct xdg_toplevel_icon_manager_v1 *mgr, int32_t size) {
 	struct icon_ctx *c = data;
+	if (c->done) {
+		c->done = 0;
+		c->nsizes = 0;
+	}
 	if (c->nsizes < MAX_SIZES) {
 		c->sizes[c->nsizes++] = size;
 	}
 }
 
 static void manager_done(void *data, struct xdg_toplevel_icon_manager_v1 *mgr) {
+	struct icon_ctx *c = data;
+	c->done = 1;
 }
 
 static const struct xdg_toplevel_icon_manager_v1_listener manager_listener = {
@@ -64,47 +56,14 @@ static const struct xdg_toplevel_icon_manager_v1_listener manager_listener = {
 	manager_done,
 };
 
-// geticonctx binds wl_shm and the toplevel icon manager, the first time it is
-// called, and returns them. The objects it creates are bound to a private
-// event queue: the default queue belongs to gio and is dispatched by it.
-static struct icon_ctx *geticonctx(struct wl_display *dpy) {
-	if (ctx.dpy == dpy) {
-		return (ctx.shm != NULL && ctx.mgr != NULL) ? &ctx : NULL;
-	}
-
+void nucular_wl_icon_init(struct wl_display *dpy, struct wl_shm *shm, struct xdg_toplevel_icon_manager_v1 *mgr) {
 	memset(&ctx, 0, sizeof(ctx));
 	ctx.dpy = dpy;
-
-	ctx.queue = wl_display_create_queue(dpy);
-	if (ctx.queue == NULL) {
-		return NULL;
-	}
-
-	struct wl_display *wrapper = wl_proxy_create_wrapper(dpy);
-	if (wrapper == NULL) {
-		return NULL;
-	}
-	wl_proxy_set_queue((struct wl_proxy *)wrapper, ctx.queue);
-	struct wl_registry *reg = wl_display_get_registry(wrapper);
-	wl_proxy_wrapper_destroy(wrapper);
-	if (reg == NULL) {
-		return NULL;
-	}
-
-	// everything created by reg inherits its event queue
-	wl_registry_add_listener(reg, &registry_listener, &ctx);
-	wl_display_roundtrip_queue(dpy, ctx.queue);
-	wl_registry_destroy(reg);
-
-	if (ctx.shm == NULL || ctx.mgr == NULL) {
-		return NULL;
-	}
-
-	// the icon_size events are sent as soon as the manager is bound
+	ctx.shm = shm;
+	ctx.mgr = mgr;
+	// the icon_size events are sent as soon as the manager is bound, the Go
+	// side receives them with a roundtrip
 	xdg_toplevel_icon_manager_v1_add_listener(ctx.mgr, &manager_listener, &ctx);
-	wl_display_roundtrip_queue(dpy, ctx.queue);
-
-	return &ctx;
 }
 
 // setstate destroys the icon previously set on toplevel and remembers the new
@@ -132,21 +91,15 @@ static void setstate(struct xdg_toplevel *toplevel, struct xdg_toplevel_icon_v1 
 	slot->buf = buf;
 }
 
-int nucular_wl_icon_sizes(struct wl_display *dpy, int32_t *sizes, int max) {
-	struct icon_ctx *c = geticonctx(dpy);
-	if (c == NULL) {
-		return -1;
-	}
+int nucular_wl_icon_sizes(int32_t *sizes, int max) {
+	struct icon_ctx *c = &ctx;
 	int n = c->nsizes < max ? c->nsizes : max;
 	memcpy(sizes, c->sizes, n * sizeof(int32_t));
 	return n;
 }
 
-int nucular_wl_icon_set(struct wl_display *dpy, struct xdg_toplevel *toplevel, struct wl_surface *surface, int32_t size, const void *pixels) {
-	struct icon_ctx *c = geticonctx(dpy);
-	if (c == NULL) {
-		return -1;
-	}
+int nucular_wl_icon_set(struct xdg_toplevel *toplevel, struct wl_surface *surface, int32_t size, const void *pixels) {
+	struct icon_ctx *c = &ctx;
 
 	int32_t stride = size * 4;
 	size_t nbytes = (size_t)stride * (size_t)size;
@@ -188,7 +141,7 @@ int nucular_wl_icon_set(struct wl_display *dpy, struct xdg_toplevel *toplevel, s
 
 	// setting the icon is double buffered, it is applied by the next commit
 	wl_surface_commit(surface);
-	wl_display_flush(dpy);
+	wl_display_flush(c->dpy);
 
 	setstate(toplevel, icon, buf);
 

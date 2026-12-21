@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -20,6 +21,7 @@ import (
 	"github.com/aarzilli/yacco/textframe"
 	"github.com/aarzilli/yacco/util"
 	"github.com/aarzilli/yacco/wlicon"
+	"github.com/aarzilli/yacco/wlqueue"
 	"github.com/aarzilli/yacco/wlwarp"
 
 	"gioui.org/app"
@@ -71,9 +73,11 @@ type backendWindow struct {
 	eventSource    *input.Source
 	residualScroll float32
 
-	wlWarper     *wlwarp.Warper
-	wlWarperInit bool
-	wlUIScale    float32
+	// Wayland objects outside of gio, set up by wlSetup.
+	wlOnce    sync.Once
+	wlQueue   *wlqueue.Queue
+	wlWarper  *wlwarp.Warper
+	wlUIScale float32
 }
 
 type backendScreen struct{}
@@ -129,14 +133,7 @@ func (w *backendWindow) WarpMouse(p image.Point) {
 		if !ve.Valid() {
 			return
 		}
-		if !w.wlWarperInit {
-			w.wlWarperInit = true
-			w.wlWarper = wlwarp.New(ve.Display)
-			w.wlUIScale = waylandDetectUIScale()
-			// wlwarp.New does roundtrips that can steal gio's events, see
-			// the comment on setIcon in backendEvents.
-			defer w.w.Invalidate()
-		}
+		w.wlSetup(ve)
 		if !w.wlWarper.Available() {
 			return
 		}
@@ -148,6 +145,22 @@ func (w *backendWindow) WarpMouse(p image.Point) {
 		}
 		w.wlWarper.Warp(ve.Surface, p.X/scale, p.Y/scale)
 	}
+}
+
+// wlSetup creates, the first time it is called, the private event queue on
+// gio's connection used for the protocols gio does not support, and sets up
+// those protocols. It is called from both gio's event goroutine and the main
+// goroutine.
+func (w *backendWindow) wlSetup(ve app.WaylandViewEvent) {
+	w.wlOnce.Do(func() {
+		w.wlQueue = wlqueue.New(ve.Display)
+		wlicon.Setup(w.wlQueue)
+		w.wlWarper = wlwarp.New(w.wlQueue)
+		w.wlUIScale = waylandDetectUIScale()
+		// The roundtrips done above read gio's events from the connection
+		// without waking it up: make sure it processes them.
+		w.w.Invalidate()
+	})
 }
 
 // waylandDetectUIScale must match detectUIScale in gioui.org/app/os_wayland.go,
@@ -660,7 +673,11 @@ func (w *backendWindow) setIcon(icon image.Image) {
 	case app.X11ViewEvent:
 		x11SetIcon(ve.Display, ve.Window, icon)
 	case app.WaylandViewEvent:
-		wlicon.SetIcon(ve.Display, ve.Surface, ve.Toplevel, icon)
+		if !ve.Valid() {
+			return
+		}
+		w.wlSetup(ve)
+		wlicon.SetIcon(w.wlQueue, ve.Surface, ve.Toplevel, icon)
 	}
 }
 
