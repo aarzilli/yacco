@@ -20,7 +20,6 @@ import (
 	"github.com/aarzilli/yacco/edit"
 	"github.com/aarzilli/yacco/edutil"
 	"github.com/aarzilli/yacco/hl"
-	"github.com/aarzilli/yacco/ibus"
 	"github.com/aarzilli/yacco/textframe"
 	"github.com/aarzilli/yacco/util"
 
@@ -221,8 +220,6 @@ func (w *Window) EventLoop() {
 				}
 			case se := <-sideChan:
 				wndEvents <- util.NewRunnable(se)
-			case ie := <-ibus.Events:
-				wndEvents <- util.NewEvent(ie)
 			case ev := <-w.fileWatcher.Events:
 				wndEvents <- util.NewEvent(ev)
 			case err := <-w.fileWatcher.Errors:

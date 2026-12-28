@@ -57,6 +57,12 @@ func backendEvents() <-chan any {
 		}
 	}()
 
+	go func() {
+		for ie := range ibus.Events {
+			in <- ie
+		}
+	}()
+
 	return in
 }
 
