@@ -838,7 +838,7 @@ func (b *Buffer) FixSel(sel *util.Sel) {
 	if sel.E < 0 {
 		sel.E = 0
 	} else if sel.E > b.Size() {
-		sel.S = b.Size()
+		sel.E = b.Size()
 	}
 }
 
