@@ -60,7 +60,7 @@ type backendWindow struct {
 	img2 *image.RGBA
 
 	canInvalidate  atomic.Bool
-	lastIMESel     key.SelectionCmd
+	lastIMESel     key.SelectionCmd // protected by eventSourceMu
 	imeAllowed     bool
 	lastSnippet    string
 	sideChan       chan func(input.Source)
@@ -71,8 +71,14 @@ type backendWindow struct {
 	focusedTime    time.Time
 	pxPerDp        float32
 	delayedIcon    image.Image
-	eventSource    *input.Source
 	residualScroll float32
+
+	// eventSourceMu protects eventSource, lastIMESel and, while eventSource
+	// is set, all accesses to gio's input router, which isn't safe for
+	// concurrent use. It must not be held while sending events to the main
+	// goroutine.
+	eventSourceMu sync.Mutex
+	eventSource   *input.Source
 
 	// Wayland objects outside of gio, set up by wlSetup.
 	wlOnce    sync.Once
@@ -261,10 +267,10 @@ func backendEvents() <-chan any {
 
 				updateIME := false
 
-				Wnd.eventSource = &e.Source
+				Wnd.setEventSource(&e.Source)
 
 				for {
-					e, ok := e.Source.Event(
+					e, ok := Wnd.nextSourceEvent(
 						pointer.Filter{
 							Target:  eventTag,
 							Kinds:   pointer.Cancel | pointer.Press | pointer.Release | pointer.Move | pointer.Drag | pointer.Enter | pointer.Leave | pointer.Scroll,
@@ -310,11 +316,11 @@ func backendEvents() <-chan any {
 					close(wait)
 				})
 				<-wait
-				Wnd.eventSource = nil
 				Wnd.canInvalidate.Store(true)
 				if updateIME {
-					Wnd.backendIMEUpdateSelection(e.Source)
+					Wnd.backendIMEUpdateSelection()
 				}
+				Wnd.setEventSource(nil)
 
 				Wnd.dodraw(e.Source, e.Size)
 				e.Frame(&Wnd.ops)
@@ -342,6 +348,29 @@ func backendEvents() <-chan any {
 	}()
 
 	return in
+}
+
+func (w *backendWindow) setEventSource(source *input.Source) {
+	w.eventSourceMu.Lock()
+	defer w.eventSourceMu.Unlock()
+	w.eventSource = source
+}
+
+// nextSourceEvent returns the next event of eventSource matching filters.
+func (w *backendWindow) nextSourceEvent(filters ...event.Filter) (event.Event, bool) {
+	w.eventSourceMu.Lock()
+	defer w.eventSourceMu.Unlock()
+	return w.eventSource.Event(filters...)
+}
+
+// executeCmd executes cmd on eventSource, it does nothing if we aren't
+// processing the events of a frame.
+func (w *backendWindow) executeCmd(cmd input.Command) {
+	w.eventSourceMu.Lock()
+	defer w.eventSourceMu.Unlock()
+	if w.eventSource != nil {
+		w.eventSource.Execute(cmd)
+	}
 }
 
 func (w *Window) dodraw(source input.Source, size image.Point) {
@@ -478,13 +507,13 @@ func (w *Window) backendUiEventLoop(ei any) {
 		}
 	case key.FocusEvent:
 		if e.Focus {
-			w.eventSource.Execute(key.SoftKeyboardCmd{Show: w.imeAllowed})
+			w.executeCmd(key.SoftKeyboardCmd{Show: w.imeAllowed})
 		}
 	case key.SnippetEvent:
 		lp := w.TranslatePosition(w.lastWhere, true)
 		ec := lp.asExecContext(true)
-		if ec.fr != nil && Wnd.eventSource != nil {
-			w.backendIMEUpdateSnippet(*Wnd.eventSource, &ec, util.Sel{e.Start, e.End})
+		if ec.fr != nil {
+			w.backendIMEUpdateSnippet(&ec, util.Sel{e.Start, e.End})
 		}
 	case key.Event:
 		if e.State == key.Press {
@@ -569,7 +598,7 @@ func init() {
 	runeToCode["F12"] = mkey.CodeF12
 }
 
-func (w *Window) backendIMEUpdateSelection(source input.Source) {
+func (w *Window) backendIMEUpdateSelection() {
 	lp := w.TranslatePosition(w.lastWhere, true)
 	var fr *textframe.Frame
 	if lp.tagfr != nil {
@@ -590,8 +619,10 @@ func (w *Window) backendIMEUpdateSelection(source input.Source) {
 		imeSel.Caret.Descent = float32(fm.Descent.Floor())
 		imeSel.CompositionBounds = fr.R
 	}
-	if w.lastIMESel != imeSel {
-		source.Execute(imeSel)
+	w.eventSourceMu.Lock()
+	defer w.eventSourceMu.Unlock()
+	if w.eventSource != nil && w.lastIMESel != imeSel {
+		w.eventSource.Execute(imeSel)
 		w.lastIMESel = imeSel
 	}
 }
@@ -601,28 +632,24 @@ func (w *Window) backendIMEAllow(allow bool) {
 		return
 	}
 	w.imeAllowed = allow
-	if w.eventSource != nil {
-		w.eventSource.Execute(key.SoftKeyboardCmd{Show: w.imeAllowed})
-	}
+	w.executeCmd(key.SoftKeyboardCmd{Show: w.imeAllowed})
 }
 
-func (w *Window) backendIMEUpdateSnippet(source input.Source, ec *ExecContext, sel util.Sel) {
+func (w *Window) backendIMEUpdateSnippet(ec *ExecContext, sel util.Sel) {
 	if ec.buf != nil {
 		ec.buf.FixSel(&sel)
 		text := string(ec.buf.SelectionRunes(sel))
 		snip := key.Snippet{key.Range{sel.S, sel.E}, text}
-		source.Execute(key.SnippetCmd{eventTag, snip})
+		w.executeCmd(key.SnippetCmd{eventTag, snip})
 	}
 }
 
 func (w *Window) backendIMEReset(p image.Point) {
-	if w.eventSource != nil {
-		w.backendIMEUpdateSelection(*w.eventSource)
-		lp := w.TranslatePosition(p, true)
-		ec := lp.asExecContext(true)
-		if ec.buf != nil && ec.fr != nil {
-			w.backendIMEUpdateSnippet(*w.eventSource, &ec, ec.fr.Sel)
-		}
+	w.backendIMEUpdateSelection()
+	lp := w.TranslatePosition(p, true)
+	ec := lp.asExecContext(true)
+	if ec.buf != nil && ec.fr != nil {
+		w.backendIMEUpdateSnippet(&ec, ec.fr.Sel)
 	}
 }
 
