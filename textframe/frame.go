@@ -5,7 +5,6 @@ import (
 	"image"
 	"image/draw"
 	"math"
-	"runtime"
 	"time"
 
 	"github.com/aarzilli/yacco/otat"
@@ -444,7 +443,6 @@ func (fr *Frame) Select(idx, kind int, button mouse.Button, startPos image.Point
 	r.Max.Y -= 2
 
 	for {
-		runtime.Gosched()
 		select {
 		case ei := <-events:
 			switch e := ei.EventOrRun().(type) {

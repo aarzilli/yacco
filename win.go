@@ -10,7 +10,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -545,7 +544,6 @@ func (w *Window) EditorMove(col *Col, ed *Editor, e util.MouseDownEvent, events 
 
 loop:
 	for ei := range events {
-		runtime.Gosched()
 		e, ismouse := ei.EventOrRun().(mouse.Event)
 		if !ismouse {
 			continue
@@ -728,7 +726,6 @@ func (w *Window) ColResize(col *Col, e util.MouseDownEvent, events <-chan util.E
 
 loop:
 	for ei := range events {
-		runtime.Gosched()
 		e, ismouse := ei.EventOrRun().(mouse.Event)
 		if !ismouse {
 			continue
