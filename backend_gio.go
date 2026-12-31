@@ -222,16 +222,12 @@ func backendEvents() <-chan any {
 	in := make(chan any)
 
 	go func() {
-		lastFrame := time.Now()
 		for {
 			switch e := Wnd.w.Event().(type) {
 			case app.DestroyEvent:
 				FsQuit()
 				return
 			case app.FrameEvent:
-				//fmt.Println("frame", time.Since(lastFrame))
-				lastFrame = time.Now()
-				_ = lastFrame
 				Wnd.canInvalidate.Store(false)
 				Wnd.pxPerDp = e.Metric.PxPerDp
 				if e.Size != Wnd.bounds.Max {
@@ -248,6 +244,8 @@ func backendEvents() <-chan any {
 				updateIME := false
 
 				Wnd.setEventSource(&e.Source)
+
+				var moveEvent *pointer.Event
 
 				for {
 					e, ok := Wnd.nextSourceEvent(
@@ -283,12 +281,23 @@ func backendEvents() <-chan any {
 					case pointer.Event:
 						if e.Kind != pointer.Move {
 							updateIME = true
+							if moveEvent != nil {
+								Wnd.pointerEvent(moveEvent, in)
+								moveEvent = nil
+							}
+							Wnd.pointerEvent(&e, in)
+						} else {
+							moveEvent = &e
 						}
-						Wnd.pointerEvent(&e, in)
 					default:
 						updateIME = true
 						in <- e
 					}
+				}
+
+				if moveEvent != nil {
+					Wnd.pointerEvent(moveEvent, in)
+					moveEvent = nil
 				}
 
 				wait := make(chan struct{})
