@@ -63,7 +63,6 @@ type backendWindow struct {
 	lastIMESel     key.SelectionCmd // protected by eventSourceMu
 	imeAllowed     bool
 	lastSnippet    string
-	sideChan       chan func(input.Source)
 	clipboardTgt   func(string)
 	moveCursor     bool
 	viewEvent      app.ViewEvent
@@ -103,7 +102,6 @@ func backendNewWindow(w *backendWindow, s backendScreen, width, height int, icon
 			Y: height,
 		}
 	})
-	w.sideChan = make(chan func(input.Source), 20)
 	w.canInvalidate.Store(true)
 	w.delayedIcon = icon
 	return nil
@@ -253,16 +251,6 @@ func backendEvents() <-chan any {
 						Wnd.img = image.NewRGBA(Wnd.bounds)
 					}
 					in <- size.Event{WidthPx: e.Size.X, HeightPx: e.Size.Y}
-				}
-
-			sideChanLoop:
-				for {
-					select {
-					case fn := <-Wnd.sideChan:
-						fn(e.Source)
-					default:
-						break sideChanLoop
-					}
 				}
 
 				updateIME := false
@@ -654,9 +642,13 @@ func (w *Window) backendIMEReset(p image.Point) {
 }
 
 func (w *Window) clipboardSet(text string) {
-	w.sideChan <- func(source input.Source) {
-		source.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(text))})
-	}
+	func() {
+		w.eventSourceMu.Lock()
+		defer w.eventSourceMu.Unlock()
+		if w.eventSource != nil {
+			w.eventSource.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(text))})
+		}
+	}()
 	w.w.Invalidate()
 	// On X11 gio sets the primary selection too.
 	if ve, ok := w.viewEvent.(app.WaylandViewEvent); ok && ve.Valid() {
@@ -680,23 +672,22 @@ func (w *Window) clipboardGetPrimary(f func(string)) {
 		if r == nil || err != nil {
 			return
 		}
-		// The owner of the primary selection could be slow to send it.
-		go func() {
-			defer r.Close()
-			b, err := io.ReadAll(r)
-			if err != nil {
-				return
-			}
-			sideChan <- func() { f(string(b)) }
-		}()
+		defer r.Close()
+		b, err := io.ReadAll(r)
+		if err != nil {
+			return
+		}
+		f(string(b))
 	}
 }
 
 func (w *Window) clipboardGet(f func(string)) {
 	w.clipboardTgt = f
-	w.sideChan <- func(source input.Source) {
-		source.Execute(clipboard.ReadCmd{eventTag})
-	}
+	func() {
+		w.eventSourceMu.Lock()
+		defer w.eventSourceMu.Unlock()
+		w.eventSource.Execute(clipboard.ReadCmd{eventTag})
+	}()
 	w.w.Invalidate()
 }
 
