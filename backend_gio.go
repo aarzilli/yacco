@@ -71,6 +71,7 @@ type backendWindow struct {
 	pxPerDp        float32
 	delayedIcon    image.Image
 	residualScroll float32
+	dcf            doubleClickFilter
 
 	// eventSourceMu protects eventSource, lastIMESel and, while eventSource
 	// is set, all accesses to gio's input router, which isn't safe for
@@ -411,19 +412,24 @@ func (w *backendWindow) pointerEvent(e *pointer.Event, in chan<- any) {
 	}
 	w.btns = e.Buttons
 
-	if btns.Contain(pointer.ButtonPrimary) {
-		me.Button = mouse.ButtonLeft
+	sendButton := func(btn mouse.Button) {
+		me.Button = btn
 		in <- me
+		if me.Direction == mouse.DirPress {
+			in <- w.dcf.mouseDown(me)
+		}
+	}
+
+	if btns.Contain(pointer.ButtonPrimary) {
+		sendButton(mouse.ButtonLeft)
 	}
 
 	if btns.Contain(pointer.ButtonTertiary) {
-		me.Button = mouse.ButtonMiddle
-		in <- me
+		sendButton(mouse.ButtonMiddle)
 	}
 
 	if btns.Contain(pointer.ButtonSecondary) {
-		me.Button = mouse.ButtonRight
-		in <- me
+		sendButton(mouse.ButtonRight)
 	}
 
 	if e.Kind == pointer.Move && e.Buttons == 0 {

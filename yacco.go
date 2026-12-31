@@ -102,7 +102,7 @@ func realmain(s backendScreen) {
 
 	err := Wnd.Init(s, width, height)
 	if err != nil {
-		log.Fatalf(err.Error())
+		log.Fatal(err.Error())
 	}
 	defer Wnd.Close()
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aarzilli/yacco/clipboard"
+	"github.com/aarzilli/yacco/config"
 	"github.com/aarzilli/yacco/ibus"
 	"github.com/aarzilli/yacco/util"
 
@@ -63,7 +64,7 @@ func backendEvents() <-chan any {
 		}
 	}()
 
-	return in
+	return FilterEvents(in, config.AltingList, config.KeyConversion)
 }
 
 func backendNewWindow(w *backendWindow, s backendScreen, width, height int, icon image.Image) error {

@@ -1,8 +1,9 @@
+//go:build !gio
+
 package main
 
 import (
 	"image"
-	"math"
 	"strings"
 	"time"
 
@@ -16,11 +17,6 @@ import (
 
 func FilterEvents(in <-chan any, altingList []util.AltingEntry, keyConversion map[string]key.Event) chan interface{} {
 	var em eventMachine
-
-	em.dblclickp = image.Point{0, 0}
-	em.dblclickc = 0
-	em.dblclickbtn = mouse.ButtonLeft
-	em.dblclickt = time.Now()
 
 	em.alting = false
 	em.altingSeq = ""
@@ -101,10 +97,7 @@ type eventWrapper struct {
 }
 
 type eventMachine struct {
-	dblclickp   image.Point
-	dblclickc   int
-	dblclickbtn mouse.Button
-	dblclickt   time.Time
+	dcf doubleClickFilter
 
 	alting    bool
 	altingSeq string
@@ -177,31 +170,8 @@ func (em *eventMachine) processEvent(ei interface{}, altingList []util.AltingEnt
 				break
 			}
 
-			where := image.Point{int(e.X), int(e.Y)}
-			now := time.Now()
-			dist := math.Sqrt(float64(em.dblclickp.X-where.X)*float64(em.dblclickp.X-where.X) + float64(em.dblclickp.Y-where.Y)*float64(em.dblclickp.Y-where.Y))
-
-			if (e.Button == em.dblclickbtn) && (dist < 5) && (now.Sub(em.dblclickt) < time.Duration(200*time.Millisecond)) {
-				em.dblclickt = now
-				em.dblclickc++
-			} else {
-				em.dblclickbtn = e.Button
-				em.dblclickp = where
-				em.dblclickt = now
-				em.dblclickc = 1
-			}
-
-			if em.dblclickc > 3 {
-				em.dblclickc = 1
-			}
-
 			em.appendEventOther(ET_OTHER, e)
-			em.appendEventOther(ET_OTHER, util.MouseDownEvent{
-				Where:     where,
-				Which:     e.Button,
-				Count:     em.dblclickc,
-				Modifiers: e.Modifiers,
-			})
+			em.appendEventOther(ET_OTHER, em.dcf.mouseDown(e))
 
 		case mouse.DirRelease:
 			if e.Button == mouse.ButtonNone {

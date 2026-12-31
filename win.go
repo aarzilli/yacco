@@ -204,7 +204,7 @@ func (w *Window) RedrawHard() {
 }
 
 func (w *Window) EventLoop() {
-	wndEvents_ := FilterEvents(backendEvents(), config.AltingList, config.KeyConversion)
+	wndEvents_ := backendEvents()
 	wndEvents := make(chan util.EventOrRunnable)
 
 	go func() {
