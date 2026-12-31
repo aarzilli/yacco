@@ -543,9 +543,14 @@ func gio2mobileKey(e key.Event) mkey.Event {
 	if mod&^mkey.ModShift != 0 && len([]rune(strings.ToLower(string(e.Name)))) == 1 {
 		r = []rune(strings.ToLower(string(e.Name)))[0]
 	}
+	code := runeToCode[string(e.Name)]
+	if mod == mkey.ModControl && code == mkey.CodeSpacebar {
+		mod = 0
+		code = mkey.CodeReturnEnter
+	}
 	return mkey.Event{
 		Rune:      r,
-		Code:      runeToCode[string(e.Name)],
+		Code:      code,
 		Modifiers: mod,
 		Direction: mkey.DirRelease,
 	}
@@ -562,6 +567,7 @@ func init() {
 
 	runeToCode["\t"] = mkey.CodeTab
 	runeToCode[" "] = mkey.CodeSpacebar
+	runeToCode[string(key.NameSpace)] = mkey.CodeSpacebar
 	runeToCode["-"] = mkey.CodeHyphenMinus
 	runeToCode["="] = mkey.CodeEqualSign
 	runeToCode["["] = mkey.CodeLeftSquareBracket
