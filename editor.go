@@ -775,7 +775,7 @@ func (ed *Editor) MinimapExit() {
 }
 
 func (ed *Editor) canDoIME() bool {
-	return ed != nil && ed.bodybuf.Name[0] != '+'
+	return ed != nil && (ed.bodybuf.Name[0] != '+' || ed.eventChan == nil)
 }
 
 type fileInfos []os.FileInfo
