@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"fmt"
 	"image"
-	"image/draw"
 	"io"
 	"math"
 	"os/exec"
@@ -57,7 +56,6 @@ type backendWindow struct {
 	w    *app.Window
 	ops  op.Ops
 	btns pointer.Buttons
-	img2 *image.RGBA
 
 	canInvalidate  atomic.Bool
 	lastIMESel     key.SelectionCmd // protected by eventSourceMu
@@ -198,17 +196,6 @@ func (w *Window) FlushImage(rects ...image.Rectangle) {
 	if w.canInvalidate.Load() {
 		w.w.Invalidate()
 	}
-
-	if w.img2 == nil || w.img2.Bounds().Max.X < w.img.Bounds().Max.X || w.img2.Bounds().Max.Y < w.img.Bounds().Max.Y {
-		w.img2 = image.NewRGBA(w.img.Bounds())
-	}
-	draw.Draw(w.img2, w.img.Bounds(), w.img, image.ZP, draw.Src)
-	if Tooltip.Visible {
-		draw.Draw(w.img2, Tooltip.R, Tooltip.B, image.ZP, draw.Src)
-	}
-	if Compl.Visible {
-		draw.Draw(w.img2, Compl.R, Compl.B, image.ZP, draw.Src)
-	}
 }
 
 const flushImageFrameTimeout = 100 * time.Millisecond
@@ -235,12 +222,16 @@ func backendEvents() <-chan any {
 	in := make(chan any)
 
 	go func() {
+		lastFrame := time.Now()
 		for {
 			switch e := Wnd.w.Event().(type) {
 			case app.DestroyEvent:
 				FsQuit()
 				return
 			case app.FrameEvent:
+				//fmt.Println("frame", time.Since(lastFrame))
+				lastFrame = time.Now()
+				_ = lastFrame
 				Wnd.canInvalidate.Store(false)
 				Wnd.pxPerDp = e.Metric.PxPerDp
 				if e.Size != Wnd.bounds.Max {
@@ -370,20 +361,31 @@ func (w *Window) dodraw(source input.Source, size image.Point) {
 		pointer.CursorAllScroll.Add(ops)
 	}
 
-	if w.img2 == nil {
-		w.img2 = image.NewRGBA(w.img.Bounds())
-		draw.Draw(w.img2, w.img.Bounds(), w.img, image.ZP, draw.Src)
-	}
-
 	areaStack := clip.Rect(image.Rectangle{Max: size}).Push(ops)
 	source.Execute(key.FocusCmd{Tag: eventTag})
 	event.Op(ops, eventTag)
 	areaStack.Pop()
 
-	paint.NewImageOp(w.img2).Add(ops)
+	paint.NewImageOp(w.img).Add(ops)
 	stack2 := clip.Rect{image.Point{0, 0}, w.bounds.Max}.Push(ops)
 	paint.PaintOp{}.Add(ops)
 	stack2.Pop()
+
+	drawPopup := func(p *Popup) {
+		paint.NewImageOp(p.B).Add(ops)
+		stack2 := clip.Rect{p.R.Min, p.R.Max}.Push(ops)
+		stack := op.Offset(p.R.Min).Push(ops)
+		paint.PaintOp{}.Add(ops)
+		stack.Pop()
+		stack2.Pop()
+	}
+
+	if Tooltip.Visible {
+		drawPopup(&Tooltip)
+	}
+	if Compl.Visible {
+		drawPopup(&Compl)
+	}
 }
 
 func (w *backendWindow) pointerEvent(e *pointer.Event, in chan<- any) {
@@ -698,7 +700,7 @@ func (w *Window) clipboardGet(f func(string)) {
 }
 
 func backendMemdebug(sup *memdebugsup) {
-	sup.add("\tBackend buffer", uintptr(len(Wnd.img2.Pix)*2))
+	sup.add("\tBackend buffer", uintptr(len(Wnd.img.Pix)*2))
 }
 
 func backendName() string {
