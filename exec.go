@@ -856,6 +856,7 @@ func PutCmd(ec ExecContext, arg string) {
 	if err != nil {
 		Warn(fmt.Sprintf("Put: Couldn't save %s: %s", ec.ed.bodybuf.ShortName(), err.Error()))
 	} else {
+		watchBuffer(ec.ed.bodybuf)
 		registerSaveRule(ec.ed.bodybuf.Path(), triggeredSaveRules)
 	}
 	if !ec.norefresh {
@@ -883,6 +884,7 @@ func PutallCmd(ec ExecContext, arg string) {
 					t += ed.bodybuf.ShortName() + ": " + err.Error() + "\n"
 					nerr++
 				} else {
+					watchBuffer(ed.bodybuf)
 					registerSaveRule(ed.bodybuf.Path(), triggeredSaveRules)
 				}
 				if !ec.norefresh {
@@ -1314,6 +1316,7 @@ func RenameCmd(ec ExecContext, arg string) {
 		ec.buf.Name += "/"
 	}
 	ec.buf.Modified = (oldName != ec.buf.Name) || (oldDir != ec.buf.Dir)
+	watchBuffer(ec.buf)
 	if !ec.norefresh {
 		ec.br()
 	}

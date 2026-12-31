@@ -109,6 +109,7 @@ func LoadFrom(dumpDest string) bool {
 		} else if err != nil {
 			b.Replace([]rune(fmt.Sprintf("error loading %s/%s: %v", db.Dir, db.Name, err)), &util.Sel{0, b.Size()}, true, nil, util.EO_KBD)
 		}
+		watchBuffer(b)
 		buffers[i] = b
 	}
 

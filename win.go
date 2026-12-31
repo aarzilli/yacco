@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"errors"
 	"fmt"
 	"image"
 	"image/draw"
@@ -219,10 +220,21 @@ func (w *Window) EventLoop() {
 				}
 			case se := <-sideChan:
 				wndEvents <- util.NewRunnable(se)
+			// These are sent as runnables because the loops that track mouse
+			// drags discard all events they don't know about.
 			case ev := <-w.fileWatcher.Events:
-				wndEvents <- util.NewEvent(ev)
+				if ev.Has(fsnotify.Write) || ev.Has(fsnotify.Create) {
+					wndEvents <- util.NewRunnable(func() { w.reloadChanged(filepath.Clean(ev.Name)) })
+				}
 			case err := <-w.fileWatcher.Errors:
-				Warn(fmt.Sprintf("watch error: %v", err))
+				wndEvents <- util.NewRunnable(func() {
+					if errors.Is(err, fsnotify.ErrEventOverflow) {
+						// some events were lost, check everything
+						w.reloadChanged("")
+						return
+					}
+					Warn(fmt.Sprintf("watch error: %v", err))
+				})
 			}
 		}
 	}()
@@ -351,40 +363,36 @@ func (w *Window) UiEventLoop(ei *util.EventOrRunnable, events <-chan util.EventO
 			lp.ed.expandedTag = e.Count > 0
 			lp.ed.TagRefresh()
 		}
-
-	case fsnotify.Event:
-		if e.Op&fsnotify.Write != 0 {
-			w.fsnotifyReloadMaybe(e.Name)
-		}
 	}
 }
 
-func (w *Window) fsnotifyReloadMaybe(path string) {
-	first := true
+// reloadChanged reloads the unmodified buffers for path, if the file changed
+// on disk. If path is the empty string all buffers are checked.
+func (w *Window) reloadChanged(path string) {
+	// more than one editor can share the same buffer
+	reloaded := map[*buf.Buffer]bool{}
 	for _, col := range w.cols.cols {
 		for _, ed := range col.editors {
-			if ed.bodybuf.Path() == path {
-				if ed.bodybuf.Modified || ed.bodybuf.IsDir() {
-					return
-				}
-
-				if first {
-					fi, err := os.Stat(path)
-					if err != nil {
-						return
-					}
-
-					if fi.ModTime().After(ed.bodybuf.ModTime()) {
-						ed.bodybuf.Reload(0)
-						ed.FixTop()
-						ed.TagRefresh()
-						ed.BufferRefresh()
-					}
-				} else {
-					ed.TagRefresh()
-					ed.BufferRefresh()
-				}
+			b := ed.bodybuf
+			if fakebuf(b.Name) || (path != "" && b.Path() != path) {
+				continue
 			}
+			if !reloaded[b] {
+				if b.Modified {
+					continue
+				}
+				fi, err := os.Stat(b.Path())
+				if err != nil || !b.ChangedOnDisk(fi) {
+					continue
+				}
+				if err := b.Reload(0); err != nil {
+					continue
+				}
+				reloaded[b] = true
+			}
+			ed.FixTop()
+			ed.TagRefresh()
+			ed.BufferRefresh()
 		}
 	}
 }

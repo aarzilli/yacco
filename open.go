@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/aarzilli/yacco/buf"
@@ -19,10 +20,28 @@ func editOpen(path string, create bool) (*Editor, error) {
 	if err != nil {
 		return nil, err
 	}
-	if name[0] != '+' {
-		_ = Wnd.fileWatcher.Add(b.Path())
-	}
+	watchBuffer(b)
 	return NewEditor(b), nil
+}
+
+// watchBuffer starts watching the file associated with b for changes.
+// The parent directory is watched, instead of the file, because a watch on
+// a file is lost when the file is replaced (which is how many programs save
+// files) and can not be created if the file doesn't exist yet.
+func watchBuffer(b *buf.Buffer) {
+	if fakebuf(b.Name) {
+		return
+	}
+	path := b.Path()
+	err := Wnd.fileWatcher.Add(filepath.Dir(path))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "could not watch %s: %v\n", filepath.Dir(path), err)
+	}
+	// Writes to the target of a symlink aren't reported by the directory
+	// containing the symlink.
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		_ = Wnd.fileWatcher.Add(path)
+	}
 }
 
 func EditFind(rel2dir, path string, warp bool, create bool) (*Editor, error) {

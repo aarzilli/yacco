@@ -32,6 +32,7 @@ type Buffer struct {
 	Modified      bool
 
 	modTime        time.Time // time the file was modified on disk
+	diskSize       int64     // size of the file on disk, when it was last read or written
 	onDiskChecksum *[sha1.Size]byte
 
 	Props map[string]string
@@ -211,6 +212,7 @@ func (b *Buffer) Reload(flags ReloadFlag) error {
 		}
 
 		b.modTime = fi.ModTime()
+		b.diskSize = fi.Size()
 		s1 := sha1.Sum(bytes)
 		b.onDiskChecksum = &s1
 		b.Modified = false
@@ -825,8 +827,12 @@ func (b *Buffer) Path() string {
 	return filepath.Join(b.Dir, b.Name)
 }
 
-func (b *Buffer) ModTime() time.Time {
-	return b.modTime
+// ChangedOnDisk returns true if fi, the result of calling stat on the
+// buffer's file, doesn't match the file as it was last read or written.
+// The modification time can also go backwards, for example when the file is
+// replaced with an older one.
+func (b *Buffer) ChangedOnDisk(fi os.FileInfo) bool {
+	return !fi.ModTime().Equal(b.modTime) || fi.Size() != b.diskSize
 }
 
 func (b *Buffer) FixSel(sel *util.Sel) {
@@ -888,6 +894,7 @@ func (b *Buffer) Put() error {
 	}
 
 	b.modTime = fi.ModTime()
+	b.diskSize = fi.Size()
 	var hbytes [sha1.Size]byte
 	h.Sum(hbytes[:0])
 	b.onDiskChecksum = &hbytes
